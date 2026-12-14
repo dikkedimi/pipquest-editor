@@ -472,8 +472,8 @@ function problems(q) {
   if (!q.title.trim()) out.push("Title is required");
   if (!(q.lat >= -90 && q.lat <= 90 && q.lng >= -180 && q.lng <= 180)) out.push("Pick a location on the map");
   if (!(q.difficulty >= 1 && q.difficulty <= 5 && q.terrain >= 1 && q.terrain <= 5)) out.push("Difficulty and terrain are 1 to 5");
-  if (q.chainId.trim() && !(Number(q.chainIndex) >= 1)) out.push("A storyline needs a step number of 1 or more");
-  if (q.chainIndex !== "" && !q.chainId.trim()) out.push("A step number needs a storyline name");
+  if (q.chainId.trim() && !(Number(q.chainIndex) >= 1)) out.push("A storyline needs a checkpoint number of 1 or more");
+  if (q.chainIndex !== "" && !q.chainId.trim()) out.push("A checkpoint number needs a storyline name");
   return out;
 }
 
@@ -810,7 +810,7 @@ function renderForm() {
     <div class="fcol">
       <div class="pair">
         <div><label>Storyline (optional)</label><select id="f_chain">${storylineOptions(q.chainId)}</select></div>
-        <div>${field("Step", "f_step", q.chainIndex, "number", 'min="1"')}</div>
+        <div>${field("Checkpoint", "f_step", q.chainIndex, "number", 'min="1"')}</div>
       </div>
 
       <div class="winBox">
@@ -1067,7 +1067,7 @@ function buildPack(focusBad = true) {
   const ids = [...new Set(quests.map((q) => q.chainId).filter(isStoryId))];
   const broken = ids.filter((id) => !storylineSteps(id));
   if (broken.length) {
-    throw new Error("Storyline steps must be 1..N without gaps or duplicates: " + broken.map((id) => storyNames[id] || id).join(", "));
+    throw new Error("Storyline checkpoints must be 1..N without gaps or duplicates: " + broken.map((id) => storyNames[id] || id).join(", "));
   }
   const storylines = ids.map((id) => ({
     id, name: storyNames[id] || id, quests: storylineQuests(id).map((q) => q.id), digest: storylineDigest(id)
@@ -1375,7 +1375,7 @@ function xpEstimateHtml(r) {
     '<tr><td>Climbing</td><td>+' + Math.round(r.gain) + ' m &times; ' + XP_PER_M_CLIMB + ' XP/m</td><td>' + cell(climb) + '</td></tr>' +
     '<tr><td>Water</td><td>' + (r.waterCount === null ? "not checked" : r.waterCount + " &times; " + XP_PER_WATER + " XP") + '</td><td>' + cell(water) + '</td></tr>' +
     '<tr><td><b>Total</b></td><td></td><td><b>' + total + '</b></td></tr></table>' +
-    '<div class="muted">Step rewards (20 &times; (difficulty + terrain) each) are earned on the phone and are not in this estimate.</div>';
+    '<div class="muted">Checkpoint rewards (20 &times; (difficulty + terrain) each) are earned on the phone and are not in this estimate.</div>';
 }
 
 const fmtM = (m) => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(2) + " km";
@@ -1920,7 +1920,7 @@ function renderStoryPanel() {
   const id = $("phoneStory").value;
   // The shown storyline's ID and number of steps, each on its own line.
   $("storyCurrent").innerHTML = isStoryId(id)
-    ? "Pack: " + esc(packName || "untitled") + "<br>ID: " + esc(id) + "<br>" + storylineQuests(id).length + " step(s), " + (storylineSteps(id) ? "OK" : "BROKEN")
+    ? "Pack: " + esc(packName || "untitled") + "<br>ID: " + esc(id) + "<br>" + storylineQuests(id).length + " checkpoint(s), " + (storylineSteps(id) ? "OK" : "BROKEN")
     : "No storyline. Press New to start one.";
   $("f_savequest").disabled = !q;
   $("storyLoad").disabled = !q || !isStoryId(id);
@@ -1954,7 +1954,7 @@ $("storyLoad").onclick = () => {
   q.chainIndex = step;
   focusStory = id;   // the list shows the storyline the quest joined
   refreshAll();
-  setStatus("Quest added to \"" + (storyNames[id] || id) + "\" as step " + q.chainIndex + ".");
+  setStatus("Quest added to \"" + (storyNames[id] || id) + "\" as checkpoint " + q.chainIndex + ".");
 };
 $("storyRename").onclick = async () => {
   const id = $("phoneStory").value;
