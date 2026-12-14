@@ -1375,7 +1375,7 @@ function xpEstimateHtml(r) {
     '<tr><td>Climbing</td><td>+' + Math.round(r.gain) + ' m &times; ' + XP_PER_M_CLIMB + ' XP/m</td><td>' + cell(climb) + '</td></tr>' +
     '<tr><td>Water</td><td>' + (r.waterCount === null ? "not checked" : r.waterCount + " &times; " + XP_PER_WATER + " XP") + '</td><td>' + cell(water) + '</td></tr>' +
     '<tr><td><b>Total</b></td><td></td><td><b>' + total + '</b></td></tr></table>' +
-    '<div class="muted">Checkpoint rewards (20 &times; (difficulty + terrain) each) are earned on the phone and are not in this estimate.</div>';
+    '<div class="muted">Checkpoint rewards are earned on the phone and are not in this estimate.</div>';
 }
 
 const fmtM = (m) => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(2) + " km";
