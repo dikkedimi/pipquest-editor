@@ -1,0 +1,12 @@
+# PipQuest Editor
+
+Desktop editor for quest packs (projects with several packs, storylines and quests), plus the stand-alone
+laptop app (macOS, Linux) that runs it. Version 0.9.0.
+
+- `quest-editor/` — the editor page (one HTML file). Opens in a browser; with the laptop app it also talks to
+  the phone's sync service (phone app: Notes > Extras > SYNC SERVICE).
+- `quest-editor-app/` — the Electron app. `npm install`, then `npm start`; `npm run smoke` checks the page;
+  `npm run dist:mac` builds the macOS app.
+- `docs/` — drafts of pack format extensions (factions, signatures).
+
+The phone app lives in its own repository.

@@ -1,0 +1,1916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PipQuest editor</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<style>
+  /* colour themes (the phone's Pip-Boy green is the default; body.theme-* changes the set) */
+  :root { --fg: #1aff80; --fg-mid: #00b85c; --fg-dim: #0a4a24; --bg: #001a0b; --glow: 26, 255, 128; --fg-soft: #0c8a4c;
+    --tile-filter: sepia(1) hue-rotate(70deg) saturate(3) brightness(0.45) contrast(1.3);
+    --ok-bg: #0a5c2a; --warn-bg: #7a3d00; --warn: #ffb060; }
+  body.theme-amber { --tile-filter: sepia(1) hue-rotate(-12deg) saturate(3) brightness(0.45) contrast(1.3); --fg: #ffb000; --fg-mid: #c68a00; --fg-dim: #4a3300; --bg: #140c00; --glow: 255, 176, 0; --fg-soft: #8a5f00;
+    --ok-bg: #4a3300; --warn-bg: #6b2a00; --warn: #ffd080; }
+  body.theme-blue { --tile-filter: sepia(1) hue-rotate(160deg) saturate(2.5) brightness(0.45) contrast(1.3); --fg: #3fb8ff; --fg-mid: #1c86c0; --fg-dim: #0b3550; --bg: #02080f; --glow: 63, 184, 255; --fg-soft: #1d6a94;
+    --ok-bg: #0b3550; --warn-bg: #5a3d00; --warn: #ffc860; }
+  body.theme-mono { --tile-filter: grayscale(1) brightness(0.5) contrast(1.2); --fg: #e6e6e6; --fg-mid: #a8a8a8; --fg-dim: #3a3a3a; --bg: #0d0d0d; --glow: 230, 230, 230; --fg-soft: #6e6e6e;
+    --ok-bg: #3a3a3a; --warn-bg: #5a4a20; --warn: #ffd27a; }
+  /* optional fields are dimmer; the required ones keep the full brightness */
+  body.pipboy #form input, body.pipboy #form select, body.pipboy #form textarea { border-color: var(--fg-soft); color: var(--fg-soft); }
+  body.pipboy #formBar #f_title, body.pipboy #form #f_lat, body.pipboy #form #f_lng, body.pipboy #form #f_diff,
+  body.pipboy #form #f_terr, body.pipboy #form #f_code, body.pipboy #form #f_gate_geo, body.pipboy #form #f_gate_code { border-color: var(--fg); color: var(--fg); }
+
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; color: #111; }
+  #topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; padding: 6px 8px; border-bottom: 1px solid #ccc; }
+  #topbar .group { width: auto; padding: 0; }
+  #topbar #status { width: 100%; min-height: 1.2em; }
+  #wrap { display: flex; flex: 1; min-height: 0; width: 100%; }
+  #side { width: 270px; border-right: 1px solid #ccc; display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
+  #side .bar { padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #ccc; }
+  #list { overflow-y: auto; flex: none; height: 240px; }   /* always room for the quest sequence */
+  #list .storyHead { font-weight: 600; padding: 8px 8px 2px; background: #f4f8f4; }
+  #list div { padding: 6px 8px; cursor: pointer; border-bottom: 1px solid #eee; }
+  #list div.sel { background: #e6f2e6; }
+  #main { flex: 1; display: flex; flex-direction: row; min-width: 0; }
+  #right { width: 260px; flex: none; display: flex; flex-direction: column; border-left: 1px solid #ccc; }
+  #splitter { width: 6px; flex: none; cursor: col-resize; background: #ddd; }
+  #splitter:hover, #splitter.dragging { background: var(--fg); }
+  /* route panel hidden: a narrow strip that keeps its button at the top */
+  body.rightHidden #right { width: 34px !important; }
+  body.rightHidden #splitter, body.rightHidden #routeInfo { display: none; }
+  body.rightHidden #rightBar { border-bottom: 0; justify-content: center; }
+  #rightBar { display: flex; justify-content: flex-end; padding: 4px; border-bottom: 1px solid #ccc; }
+  body.pipboy #rightBar { border-bottom-color: var(--fg); }
+  /* map hidden: only its Show button stays on the bar */
+  /* form hidden: the map takes the rest of the centre column */
+  body.formHidden #form, body.formHidden #formBar .muted, body.formHidden #f_title { display: none; }
+  body.formHidden #map { flex: 1 1 auto; height: auto; min-height: 0; }
+  #phoneSave.is-unsaved, #f_savesto.is-unsaved, #f_savequest.is-unsaved { background: #b71c1c; color: #fff; border: 1px solid #b71c1c; }
+  #phoneSave.is-saved, #f_savesto.is-saved, #f_savequest.is-saved { background: #2e7d32; color: #fff; border: 1px solid #2e7d32; }
+  body.pipboy #phoneSave.is-unsaved, body.pipboy #f_savesto.is-unsaved, body.pipboy #f_savequest.is-unsaved { background: #6b0000; color: #ff8080; border: 1px solid #ff4d4d; }
+  body.pipboy #phoneSave.is-saved, body.pipboy #f_savesto.is-saved, body.pipboy #f_savequest.is-saved { background: #0a5c2a; color: #1aff80; border: 1px solid #1aff80; }
+  body.mapHidden #map, body.mapHidden #search, body.mapHidden #mapView, body.mapHidden #mapBar .muted { display: none; }
+  #map { width: 100%; height: 150px; border-bottom: 1px solid #ccc; flex: none; }
+  #mapBar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid #ccc; }
+  #mapBar #search { flex: 0 1 320px; min-width: 120px; padding: 0; border-bottom: 0; }
+  #mapBar #search input { padding: 3px; }
+  #mapBar #search button { padding: 3px 7px; }
+  body.pipboy #mapBar { border-bottom-color: var(--fg); }
+  body.pipboy #splitter { background: var(--fg-dim); }
+  #routeInfo { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px; font-size: 15px; }
+  #routeInfo table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  #routeInfo td, #routeInfo th { text-align: left; padding: 3px 4px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  #routeInfo .big { font-size: 15px; font-weight: 600; }
+  #form { padding: 10px; overflow-y: auto; flex: 1; min-width: 0; }
+  #form label { display: block; margin-top: 8px; font-weight: 600; }
+  #form input, #form select, #form textarea { width: 100%; max-width: 340px; box-sizing: border-box; padding: 4px; margin-top: 2px; }
+  #form textarea { max-width: 520px; }
+  #form input[type=checkbox] { width: auto; max-width: none; }
+  #form .row { display: flex; gap: 8px; }
+  #form .row > div { flex: 1; }
+  /* numbers, dates and times need few characters: keep them narrow so the form has room */
+  #form #f_diff, #form #f_terr, #form #f_lat, #form #f_lng, #form #f_step, #form #f_tol, #form #f_acc,
+  #form #f_sunmin, #form #f_seadays, #form #f_tfrom, #form #f_tto, #form #f_dfrom, #form #f_dto { max-width: 110px; }
+  #askBox { position: fixed; inset: 0; z-index: 9000; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; }
+  #askBox[hidden] { display: none; }
+  #askBox .askInner { background: #fff; color: #000; padding: 16px; min-width: 300px; display: flex; flex-direction: column; gap: 8px; }
+  #askBox .askInner input { padding: 4px; }
+  #askBox .askRow { display: flex; gap: 8px; justify-content: flex-end; }
+  body.pipboy #askBox .askInner { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); }
+  .msg { margin-top: 8px; padding: 6px; border-radius: 4px; }
+  .err { background: #fde8e8; color: #7a1010; }
+  .ok { background: #e8f7e8; color: #1b5e20; }
+  .muted { color: #555; font-size: 14px; }
+  button { padding: 4px 7px; font-size: 13px; }
+  #phoneStatus { font-weight: 600; font-size: 15px; width: 100%; }
+  #syncBtn.in-sync, body #syncBtn.in-sync { background: #2e7d32; color: #fff; border: 1px solid #2e7d32; }
+  #syncBtn.not-synced, body #syncBtn.not-synced { background: #ef6c00; color: #fff; border: 1px solid #ef6c00; }
+  body.pipboy #syncBtn.in-sync { background: var(--ok-bg); color: var(--fg); border: 1px solid var(--fg); }
+  body.pipboy #syncBtn.not-synced { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn); }
+  #search { position: relative; padding: 6px; border-bottom: 1px solid #ccc; display: flex; gap: 4px; }
+  #search input { flex: 1; padding: 4px; }
+  #results { position: absolute; top: 100%; left: 6px; right: 6px; background: #fff; border: 1px solid #ccc;
+    z-index: 1000; max-height: 220px; overflow-y: auto; display: none; }
+  #results div { padding: 6px; cursor: pointer; border-bottom: 1px solid #eee; }
+  #results div:hover { background: #e6f2e6; }
+  /* Pip-Boy look: only when the page is served by the phone (body.pipboy is set by phoneRefresh). */
+  body.pipboy { background: var(--bg); color: var(--fg); }
+  body.pipboy #side, body.pipboy #search, body.pipboy #form, body.pipboy #side .bar,
+  body.pipboy #phone { border-color: var(--fg); }
+  body.pipboy #side, body.pipboy #main { background: var(--bg); }
+  body.pipboy #list div { border-bottom-color: var(--fg-dim); color: var(--fg); }
+  body.pipboy #list .storyHead { color: var(--fg-mid); letter-spacing: 1px; padding: 10px 8px 4px; border-bottom: 1px solid var(--fg); }
+  body.pipboy #list div.inStory { padding-left: 22px; }
+  body.pipboy #list div:hover { background: #00331a; }
+  body.pipboy #list div.sel { background: var(--fg-mid); color: var(--bg); }
+  body.pipboy input, body.pipboy select, body.pipboy textarea {
+    background: var(--bg); color: var(--fg); border: 1px solid var(--fg); }
+  body.pipboy button { background: transparent; color: var(--fg); border: 1px solid var(--fg); cursor: pointer; }
+  body.pipboy button:hover { background: var(--fg); color: var(--bg); }
+  body.pipboy .muted, body.pipboy label { color: var(--fg); }
+  body.pipboy .muted { color: var(--fg-mid); }
+  body.pipboy .msg.ok { background: #00331a; color: var(--fg); }
+  body.pipboy .msg.err { background: #331a00; color: #ffb000; }
+  body.pipboy #results { background: var(--bg); border-color: var(--fg); }
+  body.pipboy #right { border-left-color: var(--fg); }
+  body.pipboy #map { border-bottom-color: var(--fg); }
+  body.pipboy #routeInfo td, body.pipboy #routeInfo th { border-bottom-color: var(--fg-dim); }
+  body.pipboy #routeInfo .muted { color: var(--fg-mid); }
+  body.pipboy #results div { border-bottom-color: var(--fg-dim); }
+  body.pipboy #results div:hover { background: #00331a; }
+  body.pipboy .leaflet-tile-pane { filter: var(--tile-filter); }
+  body.pipboy .leaflet-container { background: var(--bg); }
+  /* Full Pip-Boy look: the phone's Monofonto font, phosphor glow, bracketed buttons, scanlines. */
+  @font-face { font-family: "Monofonto"; src: url("/fonts/Monofonto.ttf") format("truetype"); }
+  body.pipboy, body.pipboy input, body.pipboy select, body.pipboy button, body.pipboy #list div {
+    font-family: "Monofonto", ui-monospace, Menlo, Consolas, monospace; font-size: 16px;
+    text-shadow: 0 0 4px rgba(var(--glow), 0.55); }
+  body.pipboy #side, body.pipboy #main { box-shadow: inset 0 0 18px rgba(var(--glow), 0.12); }
+  body.pipboy button { text-transform: uppercase; letter-spacing: 1px; padding: 5px 10px;
+    box-shadow: 0 0 6px rgba(var(--glow), 0.35); }
+  body.pipboy button:disabled { opacity: 0.4; }
+  body.pipboy #list div { text-transform: uppercase; letter-spacing: 0.5px; }
+  body.pipboy .muted, body.pipboy #status { text-transform: uppercase; letter-spacing: 0.5px; }
+  body.pipboy input, body.pipboy select, body.pipboy textarea { box-shadow: inset 0 0 6px rgba(var(--glow), 0.25); }
+  #gate { position: fixed; inset: 0; z-index: 10000; background: var(--bg); color: var(--fg); display: flex;
+    align-items: center; justify-content: center; font-family: "Monofonto", ui-monospace, Menlo, monospace; }
+  #gate[hidden] { display: none; }
+  #gate .gateBox { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px; }
+  #gate .gateTitle { font-size: 20px; letter-spacing: 2px; text-shadow: 0 0 8px rgba(26,255,128,.8); }
+  #gate .gateTitle .pbVersion { display: block; font-size: 12px; letter-spacing: 1px; text-align: center; }
+  #gate input { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); font: inherit; font-size: 22px;
+    width: 180px; text-align: center; letter-spacing: 6px; padding: 6px; }
+  #gate button { background: transparent; color: var(--fg); border: 1px solid var(--fg); font: inherit; padding: 6px 14px; cursor: pointer; }
+  #gate button:hover { background: var(--fg); color: var(--bg); }
+  body.gated #topbar, body.gated #wrap { display: none; }
+  #player { position: absolute; top: 6px; right: 12px; text-align: right; z-index: 5; font-size: 14px; line-height: 1.3; }
+  #player .plabel { font-size: 11px; letter-spacing: 1px; color: #555; }
+  #player .pname { font-weight: 700; font-size: 16px; }
+  #player .pid { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: #555; }
+  body.pipboy #player .pid { color: var(--fg-mid); }
+  body:not(.laptop) .appOnly { display: none; }
+  #appConnect.danger, body #appConnect.danger { background: #c62828; color: #fff; border: 1px solid #c62828; }
+  body.pipboy #appConnect.danger { background: #8b0000; color: #ff6666; border: 1px solid #ff4d4d; }   /* the laptop app's phone address row: only in the app */
+  body.pipboy #phone input { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); font: inherit; }
+  body.pipboy #topbar { border-bottom-color: var(--fg); }
+  .group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; width: 100%; padding: 4px 0; }
+  body.pipboy #topbar #pbTitle { display: block; padding: 4px 14px 4px 0; border-bottom: 0; border-right: 2px solid var(--fg); font-size: 17px; letter-spacing: 2px; white-space: nowrap;
+    color: var(--fg); text-shadow: 0 0 8px rgba(var(--glow), 0.8); }
+  body.pipboy #pbTitle[hidden] { display: none; }
+  body.pipboy #pbTitle .pbVersion { display: block; font-size: 11px; letter-spacing: 1px; opacity: .7; }
+  /* scanlines: behind each panel's content (background-attachment: local), so they never cover the scroll bars */
+  body.pipboy #topbar, body.pipboy #side, body.pipboy #form, body.pipboy #list, body.pipboy #routeInfo, body.pipboy #search {
+    background-image: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.14) 2px 3px);
+    background-attachment: local; }
+  body.pipboy button { font-size: 13px; padding: 4px 8px; }
+  /* layout: the save bar stays above the scrolling form */
+  #formCol { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #formBar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #ccc; }
+  #formBar .muted { flex: none; }
+  #formBar input { flex: 1; min-width: 0; padding: 4px; }
+  #formBar button { flex: none; }
+  #form #f_desc { max-width: none; }
+  .descHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .descHead label { margin-top: 4px; }
+  .coords { display: flex; align-items: center; gap: 4px; }
+  #form #f_lat, #form #f_lng { width: 110px; max-width: 110px; }
+  #form label { margin-top: 4px; }
+  .idText { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 600; }
+  body.pipboy #formBar { border-bottom-color: var(--fg); }
+  #form { min-height: 0; }
+  /* project name: big, with its label above it */
+  .projBox { display: flex; flex-direction: column; justify-content: center; align-items: center; }
+  .projLabel { font-size: 13px; letter-spacing: 1px; color: #555; text-transform: uppercase; }
+  #projName { font-size: 24px; font-weight: 700; line-height: 1.15; cursor: pointer; background: #000; color: #fff;
+    padding: 3px 12px; border-radius: 3px; }
+  #projName:hover { text-decoration: underline; }
+  .doneMark { box-sizing: border-box; width: 18px; height: 18px; border: 2px solid var(--fg); border-radius: 50%; background: var(--fg-mid); color: var(--bg); font-size: 11px; font-weight: 900; line-height: 14px; text-align: center; }
+  body.pipboy .projLabel { color: var(--fg-mid); }
+  body.pipboy #projName { color: var(--fg); text-shadow: 0 0 8px rgba(var(--glow), 0.8); }
+  /* sidebar: buttons centred in each group; Delete is a small red button on its own row */
+  #side .group, #side .bar { justify-content: center; text-align: center; }
+  #side .group > .muted { width: 100%; }
+  /* Pack: Import/Export on one line, label left, buttons fill the rest. Storyline: label and dropdown on one line. */
+  #side .packHead, #side .storyHead { justify-content: flex-start; flex-wrap: nowrap; align-items: center; text-align: left; }
+  #side .packHead > .muted, #side .storyHead > .muted { width: auto; white-space: nowrap; }
+  #side .packHead > button { flex: 1; }
+  #side .storyHead > select { flex: 1; min-width: 0; }
+  #storyCurrent { line-height: 1.45; overflow-wrap: anywhere; }
+  /* "This quest:" on the selected row: dark, so it reads on the highlight */
+  body #list div.sel > .muted, body.pipboy #list div.sel > .muted { color: var(--bg); font-weight: 600; }
+  /* New / Load / Save / Rename: a 2 x 2 grid, centred */
+  #side .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; justify-items: stretch; }
+  button.dangerSmall, body button.dangerSmall { background: #b71c1c; color: #fff; border: 1px solid #b71c1c; font-size: 11px; padding: 2px 8px; }
+  body.pipboy #side button.dangerSmall { background: #6b0000; color: #ff8080; border: 1px solid #ff4d4d; font-size: 11px; padding: 2px 8px; }
+  body.pipboy #side button.dangerSmall:hover { background: #ff4d4d; color: var(--bg); }
+  /* Connect (laptop app only) and Sync share one row in the phone panel */
+  body:not(.laptop) #appConnect { display: none; }
+</style>
+</head>
+<body>
+<div id="player"><div id="playerInfo"></div><button id="selftest" type="button">Hash self-test</button></div>
+<div id="gate" hidden>
+  <div class="gateBox">
+    <div class="gateTitle">PIPQUEST // EDITOR<span class="pbVersion">v0.9.0</span></div>
+    <div id="gateChip"></div>
+    <div id="gateMsg"></div>
+    <input id="phonePin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="PIN (4 digits)" hidden>
+    <button id="phonePinOk" type="button" hidden>Unlock</button>
+  </div>
+</div>
+<div id="topbar">
+    <div id="pbTitle" hidden>PIPQUEST // EDITOR<span class="pbVersion">v0.9.0</span></div>
+    <div class="projBox"><span class="projLabel">Project name</span><strong id="projName" title="Click to rename the project"></strong></div>
+    <div class="group">
+      <button id="saveProject">Save file</button>
+      <button id="openProject">Load file</button>
+    </div>
+    <div class="group"><span class="muted">THEME</span>
+      <select id="themeSel" title="Colour theme"><option value="green">Green</option><option value="amber">Amber</option><option value="blue">Blue</option><option value="mono">Mono</option></select></div>
+    <input type="file" id="projectFile" accept="application/json,.json" hidden>
+    <input type="file" id="file" accept="application/json,.json" hidden>
+    <div class="muted" id="status" style="width:100%"></div>
+  </div>
+<div id="askBox" hidden><div class="askInner">
+  <div id="askMsg"></div>
+  <input id="askInput" type="text" autocomplete="off">
+  <div class="askRow"><button id="askOk" type="button">OK</button><button id="askCancel" type="button">Cancel</button></div>
+</div></div>
+<div id="wrap">
+<div id="side">
+  <div id="phone" class="bar" hidden>
+    <div class="group" style="width:100%"><span id="phoneStatus">Phone: Not connected</span></div>
+    <div class="group appOnly" style="width:100%"><input id="appAddr" type="text" placeholder="192.168.1.20:8080" style="width:100%"></div>
+    <div class="group" style="width:100%">
+      <button id="appConnect" type="button">Connect</button>
+      <button id="syncBtn" type="button" disabled>Sync</button>
+    </div>
+    <div class="group appOnly" style="width:100%">
+      <span id="appMsg" class="muted" style="width:100%"></span>
+      <input id="appPin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="PIN (4 digits)" hidden>
+      <button id="appPinOk" type="button" hidden>Unlock</button>
+    </div>
+    <div class="group packHead"><span class="muted">PACK</span>
+      <button id="import" type="button">Import</button>
+      <button id="export" type="button">Export</button>
+    </div>
+    <div class="group" style="width:100%"><select id="phonePack" style="width:100%" title="The packs of this project; packs marked (on phone) load from the phone when chosen"></select></div>
+    <div class="grid2">
+      <button id="packNew" type="button">New</button>
+      <button id="phoneSave" type="button">Save</button>
+      <button id="phoneRename" type="button">Rename</button>
+      <button id="phoneUndo" type="button" hidden>Undo</button>
+    </div>
+    <div class="group" style="width:100%"><button id="phoneRemove" type="button" class="dangerSmall">Delete</button></div>
+  </div>
+  <div class="bar" id="storyPanel">
+    <div class="group storyHead"><span class="muted">STORYLINE</span><select id="phoneStory" title="Storylines in this pack"></select></div>
+    <div id="storyCurrent" class="muted" style="width:100%"></div>
+    <div class="grid2">
+      <button id="f_newsto" type="button">New</button>
+      <button id="storyLoad" type="button">Load</button>
+      <button id="f_savesto" type="button">Save</button>
+      <button id="storyRename" type="button">Rename</button>
+    </div>
+    <div class="group" style="width:100%"><button id="storyDelete" type="button" class="dangerSmall">Delete</button></div>
+  </div>
+  <div id="list"></div>
+  <div class="bar"><button id="new">New quest</button></div>
+</div>
+<div id="main">
+  <div id="formCol">
+    <div id="mapBar"><span class="muted">MAP</span>
+      <select id="mapView" title="What the map shows">
+        <option value="project">Project contents</option>
+        <option value="pack">Pack contents</option>
+        <option value="all" selected>Pack storylines</option>
+        <option value="loose">Pack quests</option>
+        <option value="story">This storyline</option>
+        <option value="quest">Selected quest</option>
+      </select>
+      <div id="search">
+        <input id="place" type="search" placeholder="Search a place (PDOK, Netherlands), then double-click the exact spot on the map">
+        <button id="placeGo" type="button">Find</button>
+        <div id="results"></div>
+      </div>
+      <button id="toggleMap" type="button" style="margin-left:auto">Hide map</button></div>
+    <div id="map"></div>
+    <div id="formBar"><span class="muted">TITLE</span><input id="f_title" type="text" autocomplete="off"><button id="toggleForm" type="button">Hide editor</button><button id="f_savequest" type="button" disabled>Save quest</button></div>
+    <div id="form"></div>
+  </div>
+  <div id="splitter" title="Drag to resize the route panel"></div>
+  <div id="right">
+    <div id="rightBar"><button id="toggleRight" type="button">Hide route</button></div>
+    <div id="routeInfo"></div>
+  </div>
+</div>
+</div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script>
+"use strict";
+
+// ---- format constants (must match docs/quest-pack.md and QuestJson.java) ----
+const PACK_VERSION = 1;
+const ID_RE = /^PIP-[0-9A-F]{8}$/;
+const HASH_RE = /^[0-9a-f]{64}$/;
+// Shared test vector: PIP-DEADBEEF with code TEST (docs/quest-pack.md)
+const VECTOR = { id: "PIP-DEADBEEF", code: "TEST", hash: "8f054bd359e4c3403d65df114579bb1154511a12860545584044e229fa6dc890" };
+
+// ---- state ----
+// A quest is a plain object. `code` is the plain secret, kept in memory only: it is never exported.
+let quests = [];
+let selected = null;   // index into quests
+let packName = "";
+const map = L.map("map").setView([53.2194, 6.5665], 15);
+// PDOK background map (Dutch government, free, no key). OpenStreetMap blocked file:// pages, so it isn't used here.
+L.tileLayer("https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "Kaartgegevens &copy; Kadaster / PDOK"
+}).addTo(map);
+const markers = L.layerGroup().addTo(map);
+
+// ---- helpers ----
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const setStatus = (text) => { $("status").textContent = text; };
+
+// Pure-JS SHA-256 (hex). Used when crypto.subtle is missing: browsers only offer it on https or localhost,
+// so the editor opened from the phone over plain http://<ip> needs this fallback.
+const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const bitLen = bytes.length * 8;
+  const padded = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const dv = new DataView(padded.buffer);
+  dv.setUint32(padded.length - 4, bitLen >>> 0);
+  dv.setUint32(padded.length - 8, Math.floor(bitLen / 0x100000000));
+  let h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const w = new Uint32Array(64);
+  for (let off = 0; off < padded.length; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (hh + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      hh = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h = [a, b, c, d, e, f, g, hh].map((x, i) => (x + h[i]) >>> 0);
+  }
+  return h.map((x) => x.toString(16).padStart(8, "0")).join("");
+}
+const SHA256_K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+
+// SHA-256 as lowercase hex of "ID:CODE" (CODE trimmed, uppercased) - the same rule as QuestStore.hash in the app.
+async function secretHashOf(id, code) {
+  const text = id + ":" + code.trim().toUpperCase();
+  if (window.crypto && crypto.subtle) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return sha256Hex(text);
+}
+
+function newId() {
+  const b = crypto.getRandomValues(new Uint8Array(4));
+  return "PIP-" + [...b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function blankQuest() {
+  return {
+    id: newId(), title: "", description: "", author: phoneCallsign, pack: packName, difficulty: 1.5, terrain: 1.5,
+    lat: 53.2194, lng: 6.5665, secretHash: "", code: "", gate: { geo: true, code: true },
+    chainId: "", chainIndex: "", moon: null, fixAccuracy: "",
+    win: { dates: "", time: null, weekdays: [], sun: null, season: null }
+  };
+}
+
+// ---- storylines: an ordered set of quests with its own STO- ID (docs/quest-pack.md "storylines") ----
+let storyNames = {};   // storyline ID -> name (saved with the project, sent in packs)
+const STO_RE = /^STO-[0-9A-F]{8}$/;
+const isStoryId = (id) => STO_RE.test(id || "");
+function newStorylineId() {
+  const b = crypto.getRandomValues(new Uint8Array(4));
+  return "STO-" + [...b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+// Quests of a storyline in step order.
+function storylineQuests(id) {
+  return quests.filter((q) => q.chainId === id).sort((a, b) => Number(a.chainIndex) - Number(b.chainIndex));
+}
+// Steps must be 1..N with no gaps or duplicates.
+function storylineSteps(id) {
+  const steps = storylineQuests(id).map((q) => Number(q.chainIndex));
+  return steps.every((n, i) => n === i + 1);
+}
+// Digest as in the phone and the pack: SHA-256 of id + ":" + the quest IDs in step order.
+function storylineDigest(id) {
+  return sha256Hex(id + ":" + storylineQuests(id).map((q) => q.id).join(","));
+}
+function storylineLabel(id) {
+  if (!isStoryId(id)) return "legacy storyline: " + id;
+  const n = storylineQuests(id).length;
+  return (storyNames[id] || id) + "  " + id + "  " + n + " quest(s)  " + (storylineSteps(id) ? "OK" : "BROKEN");
+}
+// Takes a quest out of its storyline: the storyline's other steps are renumbered to close the gap, and a storyline
+// left with no quests is dropped. The quest itself is left without a storyline (its step is cleared too).
+function detachFromStoryline(q) {
+  const old = q.chainId;
+  q.chainId = ""; q.chainIndex = "";
+  if (!isStoryId(old)) return;
+  const rest = storylineQuests(old);
+  if (!rest.length) { delete storyNames[old]; return; }
+  rest.forEach((x, i) => { x.chainIndex = i + 1; });
+}
+function storylineOptions(current) {
+  const ids = new Set(Object.keys(storyNames));
+  quests.forEach((q) => { if (q.chainId) ids.add(q.chainId); });
+  let html = '<option value="">None</option>';
+  [...ids].sort().forEach((id) => {
+    const label = isStoryId(id) ? (storyNames[id] || id) + " (" + id + ")" : id + " (legacy)";
+    html += '<option value="' + esc(id) + '"' + (id === current ? " selected" : "") + ">" + esc(label) + "</option>";
+  });
+  return html;
+}
+
+// Validation mirrors QuestJson.fromJson; returns a list of problems (empty = exportable).
+// Completion gates: a quest needs the spot (geo checkpoint), the secret code, or both. Missing = on (the old default).
+function gateOf(q) { return { geo: q.gate?.geo !== false, code: q.gate?.code !== false }; }
+function problems(q) {
+  const out = [...winProblems(q)];
+  if (!ID_RE.test(q.id)) out.push("ID must be PIP- followed by 8 uppercase hex characters");
+  const gate = gateOf(q);
+  if (!gate.geo && !gate.code) out.push("Pick at least one completion gate: geo checkpoint or secret code");
+  if (gate.code && !HASH_RE.test(q.secretHash)) out.push("Set a secret code (the hash is computed from it)");
+  if (!q.title.trim()) out.push("Title is required");
+  if (!(q.lat >= -90 && q.lat <= 90 && q.lng >= -180 && q.lng <= 180)) out.push("Pick a location on the map");
+  if (!(q.difficulty >= 1 && q.difficulty <= 5 && q.terrain >= 1 && q.terrain <= 5)) out.push("Difficulty and terrain are 1 to 5");
+  if (q.chainId.trim() && !(Number(q.chainIndex) >= 1)) out.push("A storyline needs a step number of 1 or more");
+  if (q.chainIndex !== "" && !q.chainId.trim()) out.push("A step number needs a storyline name");
+  return out;
+}
+
+// ---- time windows: every condition set must hold (AND). Keys in windowRule: moon, dates, time, weekdays, sun, season ----
+const WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// "MM-DD to MM-DD, ..." -> [{from, to}], or throws with what is wrong.
+function parseDates(text) {
+  return text.split(",").map((x) => x.trim()).filter(Boolean).map((range) => {
+    const m = /^(\d{2}-\d{2})\s*(?:to|-)\s*(\d{2}-\d{2})$/.exec(range);
+    if (!m) throw new Error("date range must look like 12-21 to 12-23 (got \"" + range + "\")");
+    return { from: m[1], to: m[2] };
+  });
+}
+// Date pickers: the year is only a placeholder. 2000 is a leap year, so 29 February can be picked. Stored as MM-DD.
+const DATE_YEAR = "2000";
+function pickerValue(mmdd) { return mmdd ? DATE_YEAR + "-" + mmdd : ""; }
+function pickerMmdd(v) { return v ? v.slice(5) : ""; }
+// The pickers' values for a quest: what the player picked, or (for packs, which store only dates) the first range.
+function windowDatesOf(w) {
+  if (w.dfrom !== undefined) return { from: w.dfrom, to: w.dto, extra: w.extraDates || "" };
+  let ranges;
+  try { ranges = parseDates(w.dates || ""); } catch (e) { return { from: "", to: "", extra: w.dates || "" }; }
+  const first = ranges[0];
+  return { from: first ? first.from : "", to: first ? first.to : "",
+    extra: ranges.slice(1).map((r) => r.from + " to " + r.to).join(", ") };
+}
+function validClock(t) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(t || ""); }
+function windowRuleOf(q) {
+  const rule = {};
+  if (q.moon) rule.moon = { ...q.moon };
+  const w = q.win || {};
+  if (w.dates && w.dates.trim()) { try { rule.dates = parseDates(w.dates); } catch (e) { /* shown by problems() */ } }
+  if (w.time) rule.time = { from: w.time.from, to: w.time.to };
+  if (w.weekdays && w.weekdays.length) rule.weekdays = [...w.weekdays].sort((a, b) => a - b);
+  if (w.sun) rule.sun = { event: w.sun.event, withinMinutes: Number(w.sun.withinMinutes) || 30 };
+  if (w.season) rule.season = { event: w.season.event, withinDays: Number(w.season.withinDays) || 2 };
+  return Object.keys(rule).length ? rule : null;
+}
+function winProblems(q) {
+  const out = [], w = q.win || {};
+  if (w.dates && w.dates.trim()) { try { parseDates(w.dates); } catch (e) { out.push(e.message); } }
+  if (!!w.dfrom !== !!w.dto) out.push("dates need both a start and an end date");
+  if (w.time && (!validClock(w.time.from) || !validClock(w.time.to))) out.push("time window needs HH:MM start and end");
+  return out;
+}
+
+// Entry in the pack format (docs/quest-pack.md). No plain code, ever.
+function toEntry(q) {
+  const e = {
+    id: q.id, title: q.title.trim(), description: q.description.trim(), author: q.author.trim() || "PipQuest",
+    lat: Number(q.lat), lng: Number(q.lng), difficulty: Number(q.difficulty), terrain: Number(q.terrain),
+    secretHash: q.secretHash
+  };
+  if (q.chainId.trim()) { e.chainId = q.chainId.trim(); e.chainIndex = Number(q.chainIndex); }
+  const rule = windowRuleOf(q);
+  if (rule) e.windowRule = rule;
+  if (String(q.fixAccuracy).trim() !== "") e.fixAccuracy = Number(q.fixAccuracy);
+  const g = gateOf(q);
+  if (!(g.geo && g.code)) e.gate = g;
+  return e;
+}
+
+// ---- saving ----
+// Autosave in this browser's local storage (survives closing the browser). Plain codes are never stored: only hashes.
+const STORE_KEY = "pipquest-editor-v1";
+function projectData() {
+  return { project: 1, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
+    packs: projectPacks, pendingPackRenames, pendingPackRemovals,
+    quests: quests.map(({ code, ...q }) => q) };   // code omitted on purpose
+}
+function autosave() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(projectData())); } catch (e) { /* storage full or disabled */ }
+  updateSyncInfo();
+}
+// Restores a saved project (autosave or a project file): every pack in it. The active pack (d.name) becomes the one
+// being edited; quests keep the pack they record. Files saved before packs were recorded put all quests in the active pack.
+function applyProjectData(d) {
+  const all = d.quests.map((q) => ({ ...blankQuest(), pack: d.name || "", ...q, code: "" }));
+  const active = d.name || (all[0] ? all[0].pack : "") || "";
+  const groups = {};
+  all.forEach((q) => { (groups[q.pack] = groups[q.pack] || []).push(q); });
+  const fromPacks = d.packs && typeof d.packs === "object" ? d.packs : {};
+  const storyAll = d.storyNames && typeof d.storyNames === "object" ? d.storyNames : {};
+  const usedBy = (qs) => new Set(qs.map((q) => q.chainId));
+  const pickNames = (names, qs) => { const used = usedBy(qs), out = {}; Object.keys(names).forEach((id) => { if (used.has(id)) out[id] = names[id]; }); return out; };
+  // storylines used by another pack are that pack's; the rest (including empty storylines) belong to the active pack
+  const elsewhere = new Set();
+  Object.keys(groups).forEach((name) => { if (name !== active) usedBy(groups[name]).forEach((id) => elsewhere.add(id)); });
+  Object.keys(fromPacks).forEach((name) => { if (name !== active) Object.keys((fromPacks[name] || {}).storyNames || {}).forEach((id) => elsewhere.add(id)); });
+  const activeNames = {};
+  Object.keys(storyAll).forEach((id) => { if (!elsewhere.has(id)) activeNames[id] = storyAll[id]; });
+  const others = {};
+  new Set([...Object.keys(groups), ...Object.keys(fromPacks)]).forEach((name) => {
+    if (name === active) return;
+    const old = fromPacks[name] || {};
+    const qs = groups[name] || old.quests || [];
+    others[name] = { quests: qs, storyNames: Object.assign({}, old.storyNames || {}, pickNames(storyAll, qs)),
+      synced: typeof old.synced === "string" ? old.synced : null, saved: typeof old.saved === "string" ? old.saved : null,
+      savedStories: old.savedStories && typeof old.savedStories === "object" ? old.savedStories : {} };
+  });
+  packName = active;
+  quests = groups[active] || [];
+  storyNames = activeNames;
+  projectPacks = others;
+  pendingDeletes = d.pendingDeletes && Array.isArray(d.pendingDeletes.quests) ? d.pendingDeletes : { quests: [], storylines: [] };
+  syncedSnapshot = typeof d.syncedSnapshot === "string" ? d.syncedSnapshot : null;
+  savedPack = typeof d.savedPack === "string" ? d.savedPack : null;
+  savedStories = d.savedStories && typeof d.savedStories === "object" ? d.savedStories : {};
+  pendingPackRenames = Array.isArray(d.pendingPackRenames) ? d.pendingPackRenames : [];
+  pendingPackRemovals = Array.isArray(d.pendingPackRemovals) ? d.pendingPackRemovals : [];
+  selected = Number.isInteger(d.selected) && d.selected < quests.length ? d.selected : (quests.length ? 0 : null);
+}
+function loadAutosave() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    if (d.project !== 1 || !Array.isArray(d.quests)) return;
+    applyProjectData(d);
+    setStatus("Restored " + quests.length + " quest(s) from your last session in this browser.");
+  } catch (e) { /* corrupt entry: start empty */ }
+}
+
+// ---- place search (PDOK Locatieserver: free, no key, Dutch addresses and places) ----
+async function searchPlace(query) {
+  const results = $("results");
+  results.style.display = "block";
+  results.innerHTML = '<div class="muted">Searching...</div>';
+  try {
+    const url = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?rows=6&q=" + encodeURIComponent(query);
+    const data = await (await fetch(url)).json();
+    const docs = data.response?.docs ?? [];
+    if (!docs.length) { results.innerHTML = '<div class="muted">No places found.</div>'; return; }
+    results.innerHTML = docs.map((d, i) => {
+      const [lng, lat] = d.centroide_ll.match(/POINT\(([-\d.]+) ([-\d.]+)\)/).slice(1).map(Number);
+      return `<div data-lat="${lat}" data-lng="${lng}">${esc(d.weergavenaam)}</div>`;
+    }).join("");
+    results.querySelectorAll("div[data-lat]").forEach((el) => el.onclick = () => {
+      const lat = Number(el.dataset.lat), lng = Number(el.dataset.lng);
+      // Set the spot: the selected quest moves there; with no quest selected, a new one starts there.
+      if (selected === null) { quests.push(blankQuest()); selected = quests.length - 1; }
+      quests[selected].lat = +lat.toFixed(6);
+      quests[selected].lng = +lng.toFixed(6);
+      map.setView([lat, lng], 18);
+      results.style.display = "none";
+      refreshAll();
+      setStatus("Spot set to " + lat.toFixed(6) + ", " + lng.toFixed(6) + " (" + el.textContent + ")");
+    });
+  } catch (err) {
+    results.innerHTML = '<div class="muted">Search failed: ' + esc(err.message) + '</div>';
+  }
+}
+$("placeGo").onclick = () => { const q = $("place").value.trim(); if (q) searchPlace(q); };
+$("place").onkeydown = (e) => { if (e.key === "Enter") $("placeGo").click(); };
+
+// ---- list ----
+// Collection > storyline > quest: storylines are headers, their quests nested in step order, the rest last.
+function renderList() {
+  const row = (q, i) => `<div class="${i === selected ? "sel" : ""}${isStoryId(q.chainId) ? " inStory" : ""}" data-i="${i}">${i === selected ? '<span class="muted">This quest: </span>' : ""}${esc(q.title || "(untitled)")}
+     <div class="muted">${esc(q.id)}${q.chainId ? " · " + esc(q.chainId) + " " + esc(q.chainIndex) : ""}</div></div>`;
+  // Only the storyline chosen in the storyline panel (or the quests without one). Other storylines are not listed.
+  const shown = $("phoneStory").value;
+  let html = "";
+  if (isStoryId(shown)) {
+    html += `<div class="storyHead">${esc(storyNames[shown] || shown)} <span class="muted">${esc(shown)}</span></div>`;
+    html += storylineQuests(shown).map((q) => row(q, quests.indexOf(q))).join("");
+  } else {
+    const loose = quests.map((q, i) => [q, i]).filter(([q]) => !isStoryId(q.chainId));
+    if (loose.length) html += `<div class="storyHead">NO STORYLINE</div>` + loose.map(([q, i]) => row(q, i)).join("");
+  }
+  $("list").innerHTML = html || '<div class="muted" style="padding:8px">No quests yet. Use New quest or Import pack.</div>';
+  // A second click on the same quest within half a second opens the editor (the list is redrawn on every click,
+  // so a native dblclick event would not reach the same element).
+  let lastRow = { i: -1, t: 0 };
+  $("list").querySelectorAll("div[data-i]").forEach((el) => el.onclick = () => {
+    const i = Number(el.dataset.i), now = Date.now();
+    const double = lastRow.i === i && now - lastRow.t < 500;
+    lastRow = { i, t: now };
+    select(i);
+    if (double) openEditor();
+  });
+}
+
+// ---- markers ----
+// The map view: "all" = every storyline's quests and routes, "story" = the storyline shown in the panel (default),
+// "quest" = only the selected quest.
+let mapView = "all";
+const spotted = (q) => Number.isFinite(q.lat) && Number.isFinite(q.lng);
+// [quest, index] pairs in the map view.
+// [quest, index, pack] in the map view. The project view shows every pack; a quest of another pack switches to it.
+function shownQuests() {
+  if (mapView === "project") return allPacks().flatMap(({ pack, quests: qs }) => qs.map((q, i) => [q, i, pack]));
+  if (mapView === "pack") return quests.map((q, i) => [q, i, packName]);
+  if (mapView === "all") return quests.map((q, i) => [q, i, packName]).filter(([q]) => isStoryId(q.chainId));
+  if (mapView === "loose") return quests.map((q, i) => [q, i, packName]).filter(([q]) => !isStoryId(q.chainId));
+  if (mapView === "story") {   // the storyline shown in the panel (or the loose quests when none is shown)
+    const shown = $("phoneStory").value;
+    return quests.map((q, i) => [q, i, packName]).filter(([q]) => isStoryId(shown) ? q.chainId === shown : !isStoryId(q.chainId));
+  }
+  return selected === null ? [] : [[quests[selected], selected, packName]];   // selected quest
+}
+// Marker colours: the theme on the phone look; the plain greens on the light page.
+function markerColor(selectedMarker, stroke) {
+  if (!document.body.classList.contains("pipboy")) return stroke ? (selectedMarker ? "#1b5e20" : "#2e7d32") : "#66bb6a";
+  return themeVar(stroke && selectedMarker ? "--fg" : "--fg-mid");
+}
+// The phone's quests (GET /api/overview): completion, and the SHARED quests of other players (read-only here).
+let overview = [];
+async function fetchOverview() {
+  try { overview = await (await phoneFetch("/api/overview")).json(); } catch (err) { overview = []; }
+  renderMarkers();
+}
+const isSharedGroup = (g) => String(g || "").toUpperCase().startsWith("SHARED");
+function renderMarkers() {
+  markers.clearLayers();
+  const doneOnPhone = new Set(overview.filter((o) => o.completed).map((o) => o.id));
+  shownQuests().forEach(([q, i, pack]) => {
+    const tip = esc((q.title || q.id) + (pack !== packName ? " (" + (pack || "untitled") + ")" : ""));
+    const m = doneOnPhone.has(q.id)
+      ? L.marker([q.lat, q.lng], { icon: L.divIcon({ className: "doneIcon", html: "<div class=\"doneMark\">&#10003;</div>", iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(markers)
+      : L.circleMarker([q.lat, q.lng], {
+          radius: 8, color: markerColor(i === selected && pack === packName, true), fillColor: markerColor(false, false), fillOpacity: 0.8
+        }).addTo(markers);
+    m.bindTooltip(tip);
+    m.on("click", (ev) => {   // don't let the map click move the quest
+      L.DomEvent.stopPropagation(ev);
+      if (pack !== packName) switchPack(pack);
+      select(i);
+    });
+  });
+  // Quests on the phone that are not in this project: other players' (SHARED, grey) and the phone's own (theme).
+  if (mapView === "project" || mapView === "pack") {
+    const inProject = new Set(allPacks().flatMap(({ quests: qs }) => qs.map((q) => q.id)));
+    overview.filter((o) => !inProject.has(o.id) && o_hasPlace(o)).forEach((o) => {
+      if (o.completed) {
+        L.marker([o.lat, o.lng], { icon: L.divIcon({ className: "doneIcon", html: "<div class=\"doneMark\">&#10003;</div>", iconSize: [18, 18], iconAnchor: [9, 9] }) })
+          .addTo(markers).bindTooltip(esc(o.title) + (isSharedGroup(o.group) ? " (shared)" : " (on phone)"));
+      } else if (isSharedGroup(o.group)) {
+        L.circleMarker([o.lat, o.lng], { radius: 6, color: "#777", fillColor: "#999", fillOpacity: 0.8 })
+          .addTo(markers).bindTooltip(esc(o.title) + " (shared)");
+      } else if (o.group === "MY QUESTS") {
+        L.circleMarker([o.lat, o.lng], { radius: 6, color: markerColor(false, true), fillColor: markerColor(false, false), fillOpacity: 0.8 })
+          .addTo(markers).bindTooltip(esc(o.title) + " (on phone)");
+      }
+    });
+  }
+}
+const o_hasPlace = (o) => Number.isFinite(o.lat) && Number.isFinite(o.lng);
+
+// ---- form ----
+function field(label, id, value, type = "text", extra = "") {
+  return `<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(value)}" ${extra}>`;
+}
+
+function renderForm() {
+  renderStoryPanel();
+  const title = $("f_title");   // the title sits in the Save quest bar
+  title.disabled = selected === null;
+  const wanted = selected === null ? "" : quests[selected].title;
+  if (title.value !== wanted) title.value = wanted;
+  if (selected === null) { $("form").innerHTML = '<p class="muted">Select or create a quest.</p>'; return; }
+  const q = quests[selected];
+  const m = q.moon;
+  const dates = windowDatesOf(q.win || {});
+  const probs = problems(q);
+  $("form").innerHTML = `
+    <div class="descHead"><label for="f_desc">Description</label>
+      <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
+        <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="${esc(q.lng)}"></div></div>
+    <textarea id="f_desc" rows="10">${esc(q.description)}</textarea>
+    ${field("Author", "f_author", q.author)}
+    <div class="row">
+      <div>${field("Difficulty (1-5)", "f_diff", q.difficulty, "number", 'step="0.5" min="1" max="5"')}</div>
+      <div>${field("Terrain (1-5)", "f_terr", q.terrain, "number", 'step="0.5" min="1" max="5"')}</div>
+    </div>
+    <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>
+
+    <label>ID</label>
+    <div class="row"><div><span id="f_id" class="idText">${esc(q.id)}</span></div>
+      <div style="flex:0 0 auto"><button id="f_newid" type="button">New ID</button></div></div>
+
+    <label>Completion (at least one)</label>
+    <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ${gateOf(q).geo ? "checked" : ""} style="width:auto"> Geo checkpoint: be at the spot</label>
+    <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ${gateOf(q).code ? "checked" : ""} style="width:auto"> Secret code: type the code there</label>
+    <div id="f_codeBox" style="${gateOf(q).code ? "" : "display:none"}">
+    <label for="f_code">Secret code</label>
+    <input id="f_code" type="text" value="${esc(q.code)}" placeholder="${q.secretHash ? "hash set (type to change)" : "type the code"}" autocomplete="off">
+    <div class="muted">Hashed in this browser. Only the hash goes into the pack. ${q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : ""}</div>
+    </div>
+
+    <label>Storyline (optional)</label>
+    <div class="row">
+      <div><select id="f_chain">${storylineOptions(q.chainId)}</select></div>
+      <div>${field("Step", "f_step", q.chainIndex, "number", 'min="1"')}</div>
+    </div>
+
+    <label>Time window: other conditions (all set must hold)</label>
+    <div class="muted">Dates, every year (the year is not used)</div>
+    <div class="row">
+      <div><div class="muted">Start</div><input id="f_dfrom" type="date" value="${esc(pickerValue(dates.from))}"></div>
+      <div><div class="muted">End</div><input id="f_dto" type="date" value="${esc(pickerValue(dates.to))}"></div>
+    </div>
+    <div class="muted">Other ranges (optional, e.g. 06-01 to 06-03, comma separated)</div>
+    <input id="f_dextra" type="text" value="${esc(dates.extra)}" placeholder="06-01 to 06-03">
+    <div class="row">
+      <div><div class="muted">From (HH:MM)</div><input id="f_tfrom" type="text" value="${esc(q.win?.time?.from || "")}" placeholder="22:00"></div>
+      <div><div class="muted">To (HH:MM)</div><input id="f_tto" type="text" value="${esc(q.win?.time?.to || "")}" placeholder="02:00"></div>
+    </div>
+    <div class="muted">Weekdays</div>
+    <div class="row">${WEEKDAY_NAMES.map((n, i) => `<label style="margin:0"><input type="checkbox" class="f_wd" value="${i + 1}" ${(q.win?.weekdays || []).includes(i + 1) ? "checked" : ""} style="width:auto"> ${n}</label>`).join("")}</div>
+    <div class="row">
+      <div><div class="muted">Sun event</div><select id="f_sunev">
+        <option value="" ${!q.win?.sun ? "selected" : ""}>none</option>
+        ${["sunrise", "sunset", "noon"].map((e) => `<option value="${e}" ${q.win?.sun?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select></div>
+      <div><div class="muted">within minutes</div><input id="f_sunmin" type="number" min="1" value="${esc(q.win?.sun?.withinMinutes ?? 30)}"></div>
+    </div>
+    <div class="row">
+      <div><div class="muted">Season event</div><select id="f_seaev">
+        <option value="" ${!q.win?.season ? "selected" : ""}>none</option>
+        ${["solstice", "equinox"].map((e) => `<option value="${e}" ${q.win?.season?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select></div>
+      <div><div class="muted">within days</div><input id="f_seadays" type="number" min="0" step="0.5" value="${esc(q.win?.season?.withinDays ?? 2)}"></div>
+    </div>
+    <label><input id="f_moon_on" type="checkbox" ${m ? "checked" : ""} style="width:auto"> Time window: moon night</label>
+    <div class="row" id="f_moon_box" style="${m ? "" : "display:none"}">
+      <div><label for="f_phase">Phase</label>
+        <select id="f_phase"><option value="full" ${(m?.phase ?? "full") === "full" ? "selected" : ""}>full moon</option>
+        <option value="new" ${m?.phase === "new" ? "selected" : ""}>new moon</option></select></div>
+      <div>${field("Tolerance (h)", "f_tol", m?.toleranceHours ?? 0, "number", 'min="0" step="0.5"')}</div>
+      <div><label for="f_night">Night only</label>
+        <input id="f_night" type="checkbox" ${(m?.night ?? true) ? "checked" : ""} style="width:auto"></div>
+    </div>
+
+    ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
+
+    <div class="msg ${probs.length ? "err" : "ok"}">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
+    <p><button id="f_delete" type="button">Delete quest</button></p>`;
+  bindForm();
+}
+
+function bindForm() {
+  const q = () => quests[selected];
+  const bind = (id, key, conv = (v) => v) => {
+    const el = $(id);
+    if (el) el.oninput = () => { q()[key] = conv(el.value); renderMarkers(); renderList(); refreshProblems(); };
+  };
+  bind("f_title", "title"); bind("f_desc", "description"); bind("f_author", "author");
+  bind("f_diff", "difficulty", Number); bind("f_terr", "terrain", Number);
+  bind("f_lat", "lat", Number); bind("f_lng", "lng", Number);
+  bind("f_step", "chainIndex"); bind("f_acc", "fixAccuracy");
+  // "None" clears the storyline and its step number (a step without a storyline is not allowed).
+  $("f_chain").oninput = $("f_chain").onchange = () => {
+    const next = $("f_chain").value;
+    if (next !== q().chainId) {
+      const step = next ? storylineQuests(next).length + 1 : "";   // counted before this quest joins
+      detachFromStoryline(q());   // the old storyline closes its gap
+      q().chainId = next;
+      q().chainIndex = step;
+      $("f_step").value = q().chainIndex;
+    }
+    focusStory = $("f_chain").value;   // the list follows the quest into its new storyline
+    renderMarkers(); refreshAll(); refreshProblems();
+  };
+  // Saves are local: the editor keeps the quest as you edit it. SYNC sends it to the phone.
+  $("f_savequest").onclick = () => { const q = quests[selected]; if (q) q.savedAt = questSnapshot(q); saveLocally("This quest"); };
+  // The hash is bound to the ID: without the code we can't recompute it, so changing the ID clears it.
+  $("f_newid").onclick = () => { q().id = newId(); $("f_id").textContent = q().id; if (!q().code) q().secretHash = ""; rehash(); };
+  $("f_code").oninput = (e) => { q().code = e.target.value; rehash(); };
+  const gateIn = () => {
+    q().gate = { geo: $("f_gate_geo").checked, code: $("f_gate_code").checked };
+    $("f_codeBox").style.display = q().gate.code ? "" : "none";
+    refreshProblems();
+  };
+  $("f_gate_geo").onchange = gateIn; $("f_gate_code").onchange = gateIn;
+
+  // other time conditions: read straight into q.win
+  const winIn = () => {
+    const w = q().win;
+    w.dfrom = pickerMmdd($("f_dfrom").value); w.dto = pickerMmdd($("f_dto").value);
+    w.extraDates = $("f_dextra").value;
+    const pick = w.dfrom && w.dto ? w.dfrom + " to " + w.dto : "";
+    w.dates = [pick, w.extraDates.trim()].filter(Boolean).join(", ");
+    const f = $("f_tfrom").value.trim(), t = $("f_tto").value.trim();
+    w.time = f || t ? { from: f, to: t } : null;
+    w.weekdays = [...document.querySelectorAll(".f_wd:checked")].map((x) => Number(x.value));
+    const se = $("f_sunev").value;
+    w.sun = se ? { event: se, withinMinutes: Number($("f_sunmin").value) || 30 } : null;
+    const ae = $("f_seaev").value;
+    w.season = ae ? { event: ae, withinDays: Number($("f_seadays").value) || 2 } : null;
+    renderMarkers(); refreshProblems();
+  };
+  ["f_dfrom", "f_dto", "f_dextra", "f_tfrom", "f_tto", "f_sunev", "f_sunmin", "f_seaev", "f_seadays"].forEach((id) => { $(id).oninput = $(id).onchange = winIn; });
+  document.querySelectorAll(".f_wd").forEach((el) => { el.onchange = winIn; });
+  const moonOn = $("f_moon_on");
+  moonOn.onchange = () => { q().moon = moonOn.checked ? { phase: "full", toleranceHours: 0, night: true } : null; renderForm(); renderMarkers(); };
+  const moonIn = () => {
+    if (!q().moon) return;
+    q().moon = { phase: $("f_phase").value, toleranceHours: Math.max(0, Number($("f_tol").value) || 0), night: $("f_night").checked };
+    refreshProblems();
+  };
+  ["f_phase", "f_tol", "f_night"].forEach((id) => { const el = $(id); if (el) el.oninput = el.onchange = moonIn; });
+
+  $("f_delete").onclick = () => {
+    if (!confirm("Delete this quest? SYNC removes it from the phone too.")) return;
+    if (quests[selected].id) pendingDeletes.quests.push(quests[selected].id);
+    quests.splice(selected, 1);
+    selected = quests.length ? 0 : null;
+    refreshAll();
+  };
+}
+
+// Recompute the hash when the code or the ID changes (the code stays in memory only).
+async function rehash() {
+  const q = quests[selected];
+  if (q.code) q.secretHash = await secretHashOf(q.id, q.code);
+  refreshProblems();
+}
+
+// Shows the editor (the form, if hidden) and puts the cursor in the title of the selected quest.
+function openEditor() {
+  setFormHidden(false);
+  $("form").scrollTop = 0;
+  $("f_title").focus();
+}
+function refreshProblems() {
+  renderList();
+  renderMarkers();
+  autosave();
+  const q = quests[selected];
+  if (!q) return;
+  const probs = problems(q);
+  const box = document.querySelector("#form .msg");
+  if (box) { box.className = "msg " + (probs.length ? "err" : "ok"); box.innerHTML = probs.length ? probs.map(esc).join("<br>") : "Ready to export."; }
+}
+
+function select(i) {
+  selected = i;
+  focusStory = null;   // the storyline panel and list follow the quest again
+  refreshAll();
+  if (quests[i]) map.panTo([quests[i].lat, quests[i].lng]);
+}
+
+function refreshAll() { refreshStories(); renderPackList(); renderList(); renderMarkers(); renderForm(); renderRoute(); autosave(); }
+
+// Clicking the map places the selected quest.
+// A double-click on the map places the selected quest (a single click does nothing, so it can't move a quest by accident).
+// Double-click zoom is off for that; zoom with the + and - buttons or the scroll wheel.
+map.doubleClickZoom.disable();
+map.on("dblclick", (e) => {
+  if (selected === null) return;
+  quests[selected].lat = +e.latlng.lat.toFixed(6);
+  quests[selected].lng = +e.latlng.lng.toFixed(6);
+  renderForm(); renderMarkers();
+});
+
+// ---- import / export ----
+// New quest: inside the storyline shown in the panel (if one is shown), as its next step.
+$("new").onclick = () => {
+  const shown = $("phoneStory").value;
+  const q = blankQuest();
+  if (isStoryId(shown)) { q.chainId = shown; q.chainIndex = storylineQuests(shown).length + 1; }
+  quests.push(q);
+  select(quests.length - 1);
+};
+
+$("import").onclick = () => $("file").click();
+function winFromRule(r) {
+  const w = { dates: "", time: null, weekdays: [], sun: null, season: null };
+  if (!r) return w;
+  if (Array.isArray(r.dates)) w.dates = r.dates.map((d) => d.from + " to " + d.to).join(", ");
+  if (r.time) w.time = { from: r.time.from, to: r.time.to };
+  if (Array.isArray(r.weekdays)) w.weekdays = r.weekdays.slice();
+  if (r.sun) w.sun = { event: r.sun.event, withinMinutes: r.sun.withinMinutes ?? 30 };
+  if (r.season) w.season = { event: r.season.event, withinDays: r.season.withinDays ?? 2 };
+  return w;
+}
+
+// Puts a parsed version-1 pack into the editor (used by file import and by the phone panel).
+// A pack file or a pack from the phone: its quests and storylines, named after the pack.
+function packFromPackObject(pack, label) {
+  if (pack.pack !== PACK_VERSION || !Array.isArray(pack.quests)) throw new Error("not a version " + PACK_VERSION + " quest pack");
+  const name = pack.name || label;
+  const names = {};
+  (pack.storylines || []).forEach((st) => { if (st && isStoryId(st.id)) names[st.id] = st.name || st.id; });
+  const qs = pack.quests.map((p) => ({
+    id: p.id || "", title: p.title || "", description: p.description || "", author: p.author || "",
+    difficulty: p.difficulty ?? 1.5, terrain: p.terrain ?? 1.5, lat: p.lat, lng: p.lng,
+    secretHash: p.secretHash || "", code: "",   // the plain code is not in a pack: re-type it to change the hash
+    gate: gateOf({ gate: p.gate }), pack: name,
+    chainId: p.chainId || "", chainIndex: p.chainIndex ?? "",
+    win: winFromRule(p.windowRule),
+    moon: p.windowRule?.moon ? { phase: p.windowRule.moon.phase || "full",
+      toleranceHours: p.windowRule.moon.toleranceHours ?? 0, night: p.windowRule.moon.night ?? true } : null,
+    fixAccuracy: p.fixAccuracy ?? ""
+  }));
+  return { name, quests: qs, storyNames: names };
+}
+// Puts a pack into the project under its name and makes it the active pack. It counts as saved and synced (it came
+// from the phone or a file).
+function installPack(name, qs, names) {
+  if (name === packName) { quests = qs; storyNames = names; selected = quests.length ? 0 : null; }
+  else { projectPacks[name] = { quests: qs, storyNames: names, synced: null, saved: null, savedStories: {} }; switchPack(name); }
+  syncedSnapshot = packSnapshot();
+  savedPack = looseSnapshot();
+  savedStories = Object.fromEntries(storyIdsIn(quests).map((id) => [id, storySnapshot(id)]));
+  quests.forEach((q) => { q.savedAt = questSnapshot(q); });   // loaded quests are saved as they are
+  refreshAll();
+  // Show where the quests are: fit the map to them (they may be far from the default view).
+  const spots = quests.filter((q) => Number.isFinite(q.lat) && Number.isFinite(q.lng)).map((q) => [q.lat, q.lng]);
+  if (spots.length) map.fitBounds(spots, { padding: [40, 40], maxZoom: 17 });
+}
+function loadPackObject(pack, label) {
+  const loaded = packFromPackObject(pack, label);
+  installPack(loaded.name, loaded.quests, loaded.storyNames);
+  return loaded.quests.length;
+}
+
+$("file").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const n = loadPackObject(JSON.parse(await file.text()), file.name);
+    setStatus("Imported " + n + " quest(s) from " + file.name + ". Codes are not in packs: re-type a code to change its hash.");
+  } catch (err) {
+    setStatus("Import failed: " + err.message);
+  }
+};
+
+// The storyline record as it goes into a pack: ID, name, quest IDs in step order, digest.
+function storylineRecord(id) {
+  return { id, name: storyNames[id] || id, quests: storylineQuests(id).map((q) => q.id), digest: storylineDigest(id) };
+}
+// Entries of these quests for a pack; throws listing any quest that is not complete yet.
+function checkedEntries(list) {
+  const bad = list.filter((q) => problems(q).length);
+  if (bad.length) throw new Error("fix before saving: " + bad.map((q) => q.title || q.id).join(", "));
+  return list.map(toEntry);
+}
+// Posts a pack to the phone; existing quests are updated, not skipped.
+async function phoneUpsert(pack) {
+  const r = await phoneFetch("/api/import?update=1", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pack) });
+  return r.json();
+}
+
+// Checks every quest and returns the pack to write, or throws listing what to fix.
+// focusBad: when a quest is invalid, select it (an action such as Sync). The status check passes false,
+// so that saving or showing the status never moves the selection.
+function buildPack(focusBad = true) {
+  const bad = quests.map((q, i) => [i, problems(q)]).filter(([, p]) => p.length);
+  if (bad.length) {
+    if (focusBad) { selected = bad[0][0]; refreshAll(); }
+    throw new Error("Fix " + bad.length + " quest(s) before exporting: " + bad.map(([i]) => quests[i].title || quests[i].id).join(", "));
+  }
+  const ids = [...new Set(quests.map((q) => q.chainId).filter(isStoryId))];
+  const broken = ids.filter((id) => !storylineSteps(id));
+  if (broken.length) {
+    throw new Error("Storyline steps must be 1..N without gaps or duplicates: " + broken.map((id) => storyNames[id] || id).join(", "));
+  }
+  const storylines = ids.map((id) => ({
+    id, name: storyNames[id] || id, quests: storylineQuests(id).map((q) => q.id), digest: storylineDigest(id)
+  }));
+  return { pack: PACK_VERSION, name: packName || "Quest pack", quests: quests.map(toEntry), storylines };
+}
+
+$("export").onclick = () => {
+  let pack;
+  try { pack = buildPack(); } catch (err) { setStatus(err.message); return; }
+  const blob = new Blob([JSON.stringify(pack, null, 2) + "\n"], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (packName || "quests").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".pack.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setStatus("Exported " + quests.length + " quest(s).");
+};
+
+$("saveProject").onclick = () => {
+  const blob = new Blob([JSON.stringify(projectData(), null, 2) + "\n"], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "quest-editor-project.json";   // move it into tools/quest-editor/ to keep it with the repo
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setStatus("Project saved (no plain codes in it). Codes must be retyped to change them.");
+};
+$("openProject").onclick = () => $("projectFile").click();
+$("projectFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const d = JSON.parse(await file.text());
+    if (d.project !== 1 || !Array.isArray(d.quests)) throw new Error("not a project file (expected \"project\": 1)");
+    applyProjectData(d);
+    setStatus("Opened project " + file.name + " (" + quests.length + " quest(s)).");
+    refreshAll();
+  } catch (err) {
+    setStatus("Open project failed: " + err.message);
+  }
+};
+
+$("selftest").onclick = async () => {
+  const h = await secretHashOf(VECTOR.id, VECTOR.code);
+  setStatus(h === VECTOR.hash ? "Self-test OK: matches the app's test vector." : "Self-test FAILED: " + h);
+};
+
+// ---- ROUTE: the quests of the pack in order, as one walk. Distance is measured on the map; elevation comes from
+// Open-Meteo and water crossings from the Dutch BGT water layer (PDOK), both fetched by this page (needs internet). ----
+const ELEVATION_URL = "https://api.open-meteo.com/v1/elevation";
+const ROUTING_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/";   // OSRM walking profile
+const BGT_WATER_URL = "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/waterdeel/items";
+const SAMPLE_M = 60;               // elevation sample spacing along a walked leg (fewer calls to the free service)
+const MAX_WATER_AREA_DEG2 = 0.25;  // larger routes skip the water query
+let routeLayer = null, routeToken = 0;
+const routeCache = new Map();
+
+function haversine(a, b) {
+  const R = 6371000, toRad = (d) => d * Math.PI / 180;
+  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// Elevation for many points, 100 per request.
+async function elevationsFor(points) {
+  const out = [];
+  for (let i = 0; i < points.length; i += 100) {
+    const chunk = points.slice(i, i + 100);
+    const url = ELEVATION_URL + "?latitude=" + chunk.map((p) => p.lat.toFixed(6)).join(",") +
+      "&longitude=" + chunk.map((p) => p.lng.toFixed(6)).join(",");
+    let r = null;
+    for (let attempt = 0; attempt < 3; attempt++) {   // the free service rate-limits: back off and retry
+      r = await fetch(url);
+      if (r.status !== 429) break;
+      await new Promise((res) => setTimeout(res, 4000 * (attempt + 1)));
+    }
+    if (!r.ok) throw new Error("elevation service " + r.status);
+    out.push(...(await r.json()).elevation);
+  }
+  return out;
+}
+
+// Water areas (BGT "waterdeel", polygons) near the route. Ended registrations are left out.
+async function waterNear(pts) {
+  const lats = pts.map((p) => p.lat), lngs = pts.map((p) => p.lng), pad = 0.003;
+  const s = Math.min(...lats) - pad, n = Math.max(...lats) + pad, w = Math.min(...lngs) - pad, e = Math.max(...lngs) + pad;
+  if ((n - s) * (e - w) > MAX_WATER_AREA_DEG2) return null;
+  const url = BGT_WATER_URL + "?bbox=" + [w, s, e, n].map((v) => v.toFixed(5)).join(",") + "&limit=1000&f=json";
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("water service " + r.status);
+  const out = [];
+  (await r.json()).features.forEach((f) => {
+    if (f.properties && f.properties.eind_registratie) return;   // removed from the map
+    const polys = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.type === "MultiPolygon" ? f.geometry.coordinates : [];
+    polys.forEach((rings, k) => {
+      const ring = rings[0].map(([lng, lat]) => ({ lat, lng }));   // outer ring; GeoJSON is [lng, lat]
+      out.push({ id: (f.id || f.properties?.lokaal_id || "w") + "#" + k, name: "water", area: true, pts: ring });
+    });
+  });
+  return out;
+}
+
+function ccw(a, b, c) { return (c.lat - a.lat) * (b.lng - a.lng) - (b.lat - a.lat) * (c.lng - a.lng); }
+function segmentsCross(a, b, c, d) {
+  const d1 = ccw(c, d, a), d2 = ccw(c, d, b), d3 = ccw(a, b, c), d4 = ccw(a, b, d);
+  return (d1 > 0) !== (d2 > 0) && (d3 > 0) !== (d4 > 0) && d1 !== 0 && d2 !== 0 && d3 !== 0 && d4 !== 0;
+}
+function insideRing(p, ring) {   // ray casting
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a.lat > p.lat) !== (b.lat > p.lat) && p.lng < (b.lng - a.lng) * (p.lat - a.lat) / (b.lat - a.lat) + a.lng) inside = !inside;
+  }
+  return inside;
+}
+// Does the leg a-b pass a water feature? Lines: any crossing. Areas: a crossing or an end inside.
+function legTouches(a, b, feature) {
+  const f = feature.pts;
+  for (let i = 0; i < f.length - 1; i++) if (segmentsCross(a, b, f[i], f[i + 1])) return true;
+  if (feature.area && (insideRing(a, f) || insideRing(b, f))) return true;
+  return false;
+}
+
+// One walking leg between two quests: the walked path (OSM foot routing) or a straight line if routing is unavailable.
+async function walkingLeg(a, b) {
+  const r = await fetch(ROUTING_URL + a.lng.toFixed(6) + "," + a.lat.toFixed(6) + ";" + b.lng.toFixed(6) + "," + b.lat.toFixed(6) +
+    "?overview=full&geometries=geojson");
+  if (!r.ok) throw new Error("routing service " + r.status);
+  const j = await r.json();
+  if (j.code !== "Ok" || !j.routes || !j.routes.length) throw new Error("no walking path (" + j.code + ")");
+  return { geom: j.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng })), m: j.routes[0].distance };
+}
+
+// Points every `step` metres along a walked path (vertices kept), for elevation and water checks.
+function resample(geom, step) {
+  const out = [geom[0]];
+  for (let i = 0; i < geom.length - 1; i++) {
+    const a = geom[i], b = geom[i + 1], n = Math.max(1, Math.ceil(haversine(a, b) / step));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      out.push({ lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t });
+    }
+  }
+  return out;
+}
+
+async function computeRoute(pts) {
+  const key = pts.map((p) => p.lat.toFixed(6) + "," + p.lng.toFixed(6)).join(";");
+  if (routeCache.has(key)) return routeCache.get(key);
+  let routed = true, routeError = null, legs = [];
+  try {
+    for (let i = 0; i < pts.length - 1; i++) legs.push(await walkingLeg(pts[i], pts[i + 1]));
+  } catch (err) {
+    routed = false; routeError = err.message;
+    legs = pts.slice(1).map((b, i) => ({ geom: [pts[i], b], m: haversine(pts[i], b) }));   // straight-line fallback
+  }
+  legs.forEach((l) => { l.samples = resample(l.geom, SAMPLE_M); });
+  const flat = legs.flatMap((l) => l.samples);
+  let elev = [], elevError = null;
+  try {
+    elev = await elevationsFor(flat);
+  } catch (err) {   // elevation is optional: keep distance and water when the free service is unavailable
+    elevError = err.message;
+    elev = flat.map(() => 0);
+  }
+  let k = 0;
+  legs.forEach((l) => { l.elev = elev.slice(k, k + l.samples.length); k += l.samples.length; });
+  const water = await waterNear(pts);
+  const seen = new Map();
+  legs.forEach((l) => {
+    l.gain = 0; l.loss = 0;
+    for (let j = 1; j < l.elev.length; j++) {
+      const d = l.elev[j] - l.elev[j - 1];
+      if (d > 0) l.gain += d; else l.loss -= d;
+    }
+    const hits = water ? water.filter((f) => {
+      for (let j = 0; j < l.geom.length - 1; j++) if (legTouches(l.geom[j], l.geom[j + 1], f)) return true;
+      return false;
+    }) : null;
+    l.water = hits;
+    (hits || []).forEach((f) => seen.set(f.id, f.name));
+  });
+  // Elevation along the whole walk (cumulative metres), and where each quest falls on it (stops[0] = the first quest).
+  const profile = [], stops = [{ d: 0, title: pts[0].title }];
+  let along = 0, prev = null;
+  legs.forEach((l, li) => {
+    l.samples.forEach((p, j) => {
+      if (li > 0 && j === 0) return;   // a leg starts where the previous one ended
+      if (prev) along += haversine(prev, p);
+      prev = p;
+      profile.push({ d: along, e: l.elev[j] });
+    });
+    stops.push({ d: along, title: pts[li + 1].title });
+  });
+  const result = {
+    routed, routeError, elevError, profile, stops,
+    geoms: legs.map((l) => l.geom),
+    length: legs.reduce((s, l) => s + l.m, 0),
+    gain: legs.reduce((s, l) => s + l.gain, 0), loss: legs.reduce((s, l) => s + l.loss, 0),
+    min: Math.min(...elev), max: Math.max(...elev),
+    waterCount: water ? seen.size : null, waterNames: [...seen.values()],
+    legs: legs.map((l) => ({ m: l.m, gain: l.gain, loss: l.loss, water: l.water ? l.water.length : null }))
+  };
+  routeCache.set(key, result);
+  return result;
+}
+
+// ---- XP estimate for a storyline walk (proposal; the app's real rules may differ) ----
+// Walking: the time at a steady pace, 100 XP per hour. Climbing: 10 XP per metre gained (flat walks earn little).
+// Water: 15 XP per crossing. Completing a step (20 x (difficulty + terrain)) is earned on the phone, not in this walk.
+const WALK_KMH = 4;
+const XP_PER_HOUR = 100;
+const XP_PER_M_CLIMB = 10;
+const XP_PER_WATER = 15;
+function xpEstimateHtml(r) {
+  const hours = r.length / 1000 / WALK_KMH;
+  const walk = Math.round(hours * XP_PER_HOUR);
+  const climb = r.elevError ? null : Math.round(r.gain * XP_PER_M_CLIMB);
+  const water = r.waterCount === null ? null : r.waterCount * XP_PER_WATER;
+  const total = walk + (climb ?? 0) + (water ?? 0);
+  const cell = (v) => v === null ? "-" : String(v);
+  return '<div class="big" style="margin-top:10px">XP ESTIMATE</div>' +
+    '<table><tr><th>PART</th><th>BASIS</th><th>XP</th></tr>' +
+    '<tr><td>Walking</td><td>' + fmtM(r.length) + ' at ' + WALK_KMH + ' km/h = ' + hours.toFixed(2) + ' h &times; ' + XP_PER_HOUR + ' XP/h</td><td>' + walk + '</td></tr>' +
+    '<tr><td>Climbing</td><td>+' + Math.round(r.gain) + ' m &times; ' + XP_PER_M_CLIMB + ' XP/m</td><td>' + cell(climb) + '</td></tr>' +
+    '<tr><td>Water</td><td>' + (r.waterCount === null ? "not checked" : r.waterCount + " &times; " + XP_PER_WATER + " XP") + '</td><td>' + cell(water) + '</td></tr>' +
+    '<tr><td><b>Total</b></td><td></td><td><b>' + total + '</b></td></tr></table>' +
+    '<div class="muted">Step rewards (20 &times; (difficulty + terrain) each) are earned on the phone and are not in this estimate.</div>';
+}
+
+const fmtM = (m) => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(2) + " km";
+
+// The elevation along the whole walk, with a dashed line and a number at each quest (in route order).
+function profileSvg(profile, stops) {
+  if (profile.length < 2) return "";
+  const W = 300, H = 120, pad = 20;
+  const total = profile[profile.length - 1].d || 1;
+  const eMin = Math.min(...profile.map((p) => p.e)), eMax = Math.max(...profile.map((p) => p.e));
+  const span = eMax - eMin || 1;
+  const x = (d) => pad + (d / total) * (W - 2 * pad);
+  const y = (e) => H - pad - ((e - eMin) / span) * (H - 2 * pad);
+  const line = profile.map((p) => x(p.d).toFixed(1) + "," + y(p.e).toFixed(1)).join(" ");
+  const area = x(0).toFixed(1) + "," + (H - pad) + " " + line + " " + x(total).toFixed(1) + "," + (H - pad);
+  const ticks = stops.map((st, i) => "<line x1='" + x(st.d).toFixed(1) + "' x2='" + x(st.d).toFixed(1) +
+    "' y1='" + pad + "' y2='" + (H - pad) + "' stroke='currentColor' stroke-opacity='0.5' stroke-dasharray='2 3'/>" +
+    "<text x='" + x(st.d).toFixed(1) + "' y='" + (pad - 6) + "' font-size='11' text-anchor='middle' fill='currentColor'>" + (i + 1) + "</text>").join("");
+  return "<svg viewBox='0 0 " + W + " " + H + "' width='100%' style='margin-top:6px;overflow:visible'>" +
+    "<polygon points='" + area + "' fill='" + fgColor() + "' fill-opacity='0.15'/>" +
+    "<polyline points='" + line + "' fill='none' stroke='" + fgColor() + "' stroke-width='2'/>" + ticks +
+    "<text x='2' y='" + (y(eMax) + 4).toFixed(1) + "' font-size='11' fill='currentColor'>" + Math.round(eMax) + " m</text>" +
+    "<text x='2' y='" + (y(eMin) + 4).toFixed(1) + "' font-size='11' fill='currentColor'>" + Math.round(eMin) + " m</text>" +
+    "<text x='" + (W - 2) + "' y='" + (H - 4) + "' font-size='11' text-anchor='end' fill='currentColor'>" + fmtM(total) + "</text></svg>";
+}
+
+// Dashed straight lines between the quests of the storylines in view.
+// Dashed straight lines between the quests of the storylines in view.
+function straightLines() {
+  const lines = [];
+  const addLines = (qs, ids) => ids.forEach((id) => {
+    const pts = qs.filter((q) => q.chainId === id).sort((a, b) => Number(a.chainIndex) - Number(b.chainIndex)).filter(spotted);
+    pts.slice(1).forEach((b, i) => lines.push(L.polyline([[pts[i].lat, pts[i].lng], [b.lat, b.lng]],
+      { color: fgColor(), weight: 2, dashArray: "4 6" })));
+  });
+  if (mapView === "project") allPacks().forEach(({ quests: qs }) => addLines(qs, storyIdsIn(qs)));
+  else if (mapView === "pack" || mapView === "all") addLines(quests, storyIdsIn(quests));
+  else if (mapView === "story" && isStoryId($("phoneStory").value)) addLines(quests, [$("phoneStory").value]);
+  return lines;
+}
+// The map's route layer: the straight lines, plus the walked path of the storyline shown (when it has arrived).
+function drawRoutes(walked) {
+  if (routeLayer) { routeLayer.remove(); routeLayer = null; }
+  const layers = straightLines();
+  if (walked && mapView !== "loose" && mapView !== "quest") {
+    walked.forEach((g) => layers.push(L.polyline(g.map((p) => [p.lat, p.lng]), { color: fgColor(), weight: 3 })));
+  }
+  routeLayer = L.layerGroup(layers).addTo(map);
+}
+
+// The route details for the storyline shown in the panel.
+function renderRoute() {
+  const token = ++routeToken;
+  const shown = $("phoneStory").value;
+  const storyOn = isStoryId(shown);
+  const pts = storyOn ? storylineQuests(shown).filter(spotted) : [];
+  drawRoutes(null);
+  const box = $("routeInfo");
+  const head = storyOn ? '<div class="muted">' + esc(storylineLabel(shown)) + '</div>' : "";
+  if (!storyOn) {
+    box.innerHTML = '<div class="muted">ROUTE: choose a storyline to see its walk.</div>';
+    return;
+  }
+  if (pts.length < 2) {
+    box.innerHTML = head + '<div class="muted">ROUTE: a storyline needs at least two quests with a spot.</div>';
+    return;
+  }
+  const legsLen = pts.slice(1).map((b, i) => haversine(pts[i], b));
+  const length = legsLen.reduce((s, m) => s + m, 0);
+  const table = (rows) => '<table><tr><th>LEG</th><th>LENGTH</th><th>ELEV +/-</th><th>WATER</th></tr>' +
+    rows.map((r, i) => '<tr><td>' + esc(pts[i].title || "(untitled)") + ' &rarr; ' + esc(pts[i + 1].title || "(untitled)") + '</td>' +
+      '<td>' + fmtM(r.m) + '</td><td>' + r.elev + '</td><td>' + r.water + '</td></tr>').join("") + "</table>";
+  box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' legs</div>' +
+    '<div>Length ' + fmtM(length) + '</div><div class="muted">Loading elevation and water...</div>' +
+    table(legsLen.map((m) => ({ m, elev: "...", water: "..." })));
+  computeRoute(pts).then((r) => {
+    if (token !== routeToken) return;   // a newer route replaced this one
+    drawRoutes(r.geoms);   // the walked path
+    box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' legs</div>' +
+      (r.routed ? '<div class="muted">Walking path (OpenStreetMap foot routing)</div>'
+        : '<div class="msg err">No walking path: straight lines. ' + esc(r.routeError) + '</div>') +
+      '<div>Length ' + fmtM(r.length) + '</div>' +
+      (r.elevError ? '<div class="msg err">Elevation unavailable: ' + esc(r.elevError) + '</div>'
+        : '<div>Elevation: +' + Math.round(r.gain) + ' m up, -' + Math.round(r.loss) + ' m down (lowest ' + Math.round(r.min) + ' m, highest ' + Math.round(r.max) + ' m)</div>') +
+      '<div>Water crossed: ' + (r.waterCount === null ? "not checked (route too large)" :
+        r.waterCount + (r.waterNames.length ? " (" + esc(r.waterNames.join(", ")) + ")" : "")) + '</div>' +
+      (r.elevError ? "" : profileSvg(r.profile, r.stops)) +
+      table(r.legs.map((l) => ({ m: l.m, elev: r.elevError ? "-" : "+" + Math.round(l.gain) + " / -" + Math.round(l.loss) + " m",
+        water: l.water === null ? "-" : l.water })));
+    box.innerHTML += xpEstimateHtml(r);
+  }).catch((err) => {
+    if (token !== routeToken) return;
+    box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' legs</div>' +
+      '<div>Length ' + fmtM(length) + '</div><div class="msg err">Elevation/water unavailable: ' + esc(err.message) + '</div>' +
+      table(legsLen.map((m) => ({ m, elev: "-", water: "-" })));
+  });
+}
+
+$("mapView").onchange = () => { mapView = $("mapView").value; renderMarkers(); renderRoute(); };
+
+window.addEventListener("resize", () => map.invalidateSize());
+
+// The theme: a class on the body (see the stylesheet); the route lines take the theme's bright colour.
+const THEMES = ["green", "amber", "blue", "mono"];
+function themeVar(name) { return getComputedStyle(document.body).getPropertyValue(name).trim(); }
+function fgColor() { return document.body.classList.contains("pipboy") ? themeVar("--fg") : "#2e7d32"; }
+function setTheme(name) {
+  const t = THEMES.includes(name) ? name : "green";
+  document.body.classList.remove(...THEMES.map((x) => "theme-" + x));
+  if (t !== "green") document.body.classList.add("theme-" + t);
+  localStorage.setItem("pdTheme", t);
+  $("themeSel").value = t;
+  if (typeof routeLayer !== "undefined") { renderMarkers(); renderRoute(); }
+}
+$("themeSel").onchange = () => setTheme($("themeSel").value);
+setTheme(localStorage.getItem("pdTheme") || "green");
+renderPlayer();
+
+// ---- PHONE: packs on the Android phone that serves this page. Hidden when the page is opened from a file. ----
+// Same API as the phone's web share (web/QuestWebServer.java). The PIN is kept for this browser session only.
+// Connection states: CONNECTED, PIN NEEDED, LOCKED (too many wrong PINs), OFFLINE (phone not answering).
+const HEARTBEAT_MS = 10000;
+let phoneState = "", pingFails = 0, heartbeatTimer = null;
+let phoneCallsign = "";   // the player's callsign on the phone: the author of new quests and of quests with none
+// Two ways to run this page: served by the phone (the gate blocks until the phone answers), or the laptop app
+// (tools/quest-editor-app, window.pdApp is set). In the app the phone is optional and never blocks.
+const PHONE_APP = !!window.pdApp;
+const SERVED_BY_PHONE = location.protocol.startsWith("http") && !PHONE_APP;
+const pinBox = () => $(PHONE_APP ? "appPin" : "phonePin");
+const pinOk = () => $(PHONE_APP ? "appPinOk" : "phonePinOk");
+// The laptop app's phone address, saved in this browser; the phone-served page always uses its own origin.
+function phoneBase() { return PHONE_APP ? (localStorage.getItem("pdPhoneBase") || "") : ""; }
+
+async function phoneFetch(path, opts = {}) {
+  opts.headers = Object.assign({ "X-Pin": sessionStorage.getItem("pdPin") || "" }, opts.headers || {});
+  const unreachable = () => { const err = new Error("phone not reachable"); err.network = true; return err; };
+  let r;
+  if (PHONE_APP) {
+    if (!phoneBase()) throw unreachable();
+    const res = await window.pdApp.request(phoneBase() + path, opts).catch(() => null);   // the app's main process makes the call
+    if (!res || !res.status) throw unreachable();
+    r = new Response(res.body, { status: res.status });
+  } else {
+    try { r = await fetch(path, opts); } catch (e) { throw unreachable(); }
+  }
+  if (r.status === 401) { const e = new Error("PIN required"); e.needPin = true; throw e; }
+  if (r.status === 429) { const e = new Error("too many wrong PINs, wait a minute"); e.locked = true; throw e; }
+  if (!r.ok) throw new Error("phone refused the request (" + r.status + ")");
+  return r;
+}
+
+function setChip(state) {
+  const before = phoneState;
+  phoneState = state;
+  // The status label is set on every check, so it always shows the current state (not just the last change).
+  const statusText = { "CONNECTED": "Phone: Connected", "PIN NEEDED": "Phone: PIN needed", "LOCKED": "Phone: locked (wrong PIN)",
+    "OFFLINE": "Phone: Offline", "NOT CONNECTED": "Phone: Not connected", "": "Phone: Connecting..." };
+  $("phoneStatus").textContent = statusText[state] ?? "Phone: " + state;
+  const online = state === "CONNECTED";
+  ["syncBtn"].forEach((id) => { $(id).disabled = !online; });
+  if (PHONE_APP) {   // the connect button turns into Disconnect (red) while connected
+    $("appConnect").textContent = online ? "Disconnect" : "Connect";
+    $("appConnect").classList.toggle("danger", online);
+  }
+  const needPin = state === "PIN NEEDED";
+  ["phonePin", "phonePinOk", "appPin", "appPinOk"].forEach((id) => { $(id).hidden = !needPin; });
+  const msgs = {
+    "CONNECTED": "",   // the status label says it; no extra line needed
+    "PIN NEEDED": "Enter the 4-digit PIN shown on the phone.",
+    "LOCKED": "Too many wrong PINs. Wait a minute, then try again.",
+    "OFFLINE": "The phone is not answering. Check that WEB SHARE is on and the phone is on the same Wi-Fi.",
+    "NOT CONNECTED": "No phone connected. Packs still open and save as files; enter the phone's address to use the phone.",
+    "": "Connecting to the phone..."
+  };
+  if (before === "CONNECTED" && state !== "CONNECTED") { overview = []; renderMarkers(); }
+  if (before !== state) connMsg(state in msgs ? msgs[state] : msgs[""]);   // only on change, not every heartbeat
+  updateSyncInfo();
+  $("gateChip").textContent = state ? "[ " + state + " ]" : "";
+  $("gateMsg").textContent = msgs[state] || msgs[""];
+  $("gate").hidden = online || PHONE_APP;   // the laptop app never blocks
+  document.body.classList.toggle("gated", !online && SERVED_BY_PHONE);
+  document.body.classList.toggle("laptop", PHONE_APP);
+  if (needPin) pinBox().focus();
+  renderStoryPanel();
+}
+
+async function refreshPackList() {
+  phonePacks = (await (await phoneFetch("/api/packs")).json()).map((p) => p.name);
+  renderPackList();
+}
+
+// The phone's callsign fills in the author of quests that have none (switching players is not supported yet).
+async function fetchCallsign() {
+  let me;
+  try {
+    me = await (await phoneFetch("/api/me")).json();
+  } catch (err) {   // an older phone build has no /api/me: say so, and keep the authors as they are
+    setStatus("The phone did not send its player details. Update the phone app to get the author name.");
+    return;
+  }
+  phoneCallsign = (me.callsign || "").trim();
+  localStorage.setItem("pdPlayer", JSON.stringify({ name: phoneCallsign, pid: me.pid || "" }));
+  renderPlayer();
+  if (!phoneCallsign) return;
+  quests.forEach((q) => { if (!q.author) q.author = phoneCallsign; });
+  refreshAll();
+}
+// The player in the top right corner: callsign, and the player ID below it (the last one seen, kept when offline).
+function renderPlayer() {
+  const p = JSON.parse(localStorage.getItem("pdPlayer") || "null");
+  $("playerInfo").innerHTML = '<div class="plabel">AUTHOR</div>' + (p && p.name
+    ? '<div class="pname">' + esc(p.name) + '</div><div class="pid">' + esc(p.pid) + "</div>"
+    : '<div class="muted">from the phone, once connected</div>');
+}
+
+// One check of the phone: updates the chip, and refreshes the pack list when the connection comes back.
+async function pingPhone() {
+  if (PHONE_APP && (!phoneBase() || phoneOff)) { setChip("NOT CONNECTED"); return false; }
+  const before = phoneState;
+  try {
+    await phoneFetch("/api/ping");
+    pingFails = 0;
+    setChip("CONNECTED");
+    if (before !== "CONNECTED") { await fetchCallsign(); await refreshPackList(); refreshStories(); await fetchOverview(); }   // the callsign first: it does not depend on the pack list
+    return true;
+  } catch (err) {
+    if (err.needPin) setChip("PIN NEEDED");
+    else if (err.locked) setChip("LOCKED");
+    else if (err.network && ++pingFails < 2) { if (!phoneState) setChip(""); }   // one miss: keep the state
+    else setChip("OFFLINE");
+    return false;
+  }
+}
+
+function startHeartbeat() {
+  if (heartbeatTimer) return;
+  heartbeatTimer = setInterval(() => {
+    if (document.visibilityState === "visible") pingPhone();   // a hidden tab stops pinging: the share can auto-stop
+  }, HEARTBEAT_MS);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pingPhone(); });
+}
+
+async function phoneStart() {
+  if (!SERVED_BY_PHONE && !PHONE_APP) return;   // opened as a file in a browser: no phone to talk to, no gate
+  document.body.classList.add("pipboy");
+  $("pbTitle").hidden = false;
+  $("phone").hidden = false;
+  if (PHONE_APP) $("appAddr").value = phoneBase();
+  startHeartbeat();   // keeps checking, so the gate lifts by itself when the phone comes back
+  await pingPhone();
+}
+
+// Connection messages sit under the connect button (laptop app only; the phone-served page has no such line).
+function connMsg(text) { if (PHONE_APP) $("appMsg").textContent = text; }
+
+// The laptop app: Connect to the phone's address (saved for next time). While connected the button is Disconnect.
+let phoneOff = false;   // true after Disconnect, until Connect is pressed again
+function appConnect() {
+  if (phoneState === "CONNECTED") {
+    phoneOff = true;
+    sessionStorage.removeItem("pdPin");
+    setChip("NOT CONNECTED");
+    connMsg("Disconnected. Your edits stay in the editor; Connect and SYNC to send them.");
+    return;
+  }
+  phoneOff = false;
+  let v = $("appAddr").value.trim().replace(/\/+$/, "");
+  sessionStorage.removeItem("pdPin");   // a PIN belongs to one phone
+  if (!v) { localStorage.removeItem("pdPhoneBase"); setChip("NOT CONNECTED"); return; }
+  if (!/^https?:\/\//i.test(v)) v = "http://" + v;
+  localStorage.setItem("pdPhoneBase", v);
+  $("appAddr").value = v;
+  phoneStart();
+}
+
+// The PIN box: Enter or the 4th digit submits.
+function submitPin() {
+  const pin = pinBox().value.trim();
+  if (pin.length !== 4) { connMsg("The PIN is 4 digits."); return; }
+  sessionStorage.setItem("pdPin", pin);
+  pinBox().value = "";
+  pingPhone().then((ok) => {
+    if (!ok && phoneState === "PIN NEEDED") { sessionStorage.removeItem("pdPin"); connMsg("Wrong PIN. Try again."); }
+  });
+}
+for (const id of ["phonePin", "appPin"]) {
+  $(id).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); submitPin(); } };
+  $(id).oninput = (e) => { if (e.target.value.trim().length === 4) submitPin(); };
+}
+$("phonePinOk").onclick = submitPin;
+$("appPinOk").onclick = submitPin;
+$("appConnect").onclick = appConnect;
+$("appAddr").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); appConnect(); } };
+
+// ---- pack on the phone: Load, Save, Rename, Delete (Rename and Delete act on the phone straight away) ----
+let undoSnapshot = null;
+function collectionName() { return packName || "Editor quests"; }
+
+// Editing is local: the editor keeps everything in this browser. The phone gets changes only at SYNC.
+// Deleted quests and storylines are remembered here and removed from the phone at the next SYNC.
+let pendingDeletes = { quests: [], storylines: [] };
+let syncedSnapshot = null;   // the editor's pack as it last matched the phone (null = not known)
+function packSnapshot() { try { return JSON.stringify(buildPack(false)); } catch (e) { return null; } }
+function unsynced() {
+  const count = pendingDeletes.quests.length + pendingDeletes.storylines.length;
+  const current = packSnapshot();
+  return { count, edited: current === null || current !== syncedSnapshot };
+}
+// Sync is green when the editor matches the phone (as of the last sync or load), orange when it does not.
+// Also keeps the project name in the top bar up to date.
+// A quest's content as it is saved (complete or not); a local save does not need a valid quest.
+function questSnapshot(q) { try { return JSON.stringify(toEntry(q)); } catch (e) { return null; } }
+// Save quest: red unless the selected quest matches its last save.
+function updateQuestSave() {
+  const b = $("f_savequest"), q = currentQuest();
+  const cur = q ? questSnapshot(q) : null;
+  const saved = cur !== null && cur === q.savedAt;
+  b.classList.toggle("is-saved", saved);
+  b.classList.toggle("is-unsaved", !!q && !saved);
+}
+// Save buttons: red = not saved (differs from the last save), green = the same as the last save.
+function updateSaveStates() {
+  updateQuestSave();
+  const pack = $("phoneSave"), cur = looseSnapshot();
+  const packSaved = cur !== null && cur === savedPack;
+  pack.classList.toggle("is-saved", packSaved); pack.classList.toggle("is-unsaved", !packSaved);
+  const st = $("f_savesto"), id = $("phoneStory").value;
+  const now = isStoryId(id) ? storySnapshot(id) : null;
+  const storySaved = now !== null && now === savedStories[id];
+  st.classList.toggle("is-saved", storySaved);
+  st.classList.toggle("is-unsaved", isStoryId(id) && !storySaved);
+}
+function updateSyncInfo() {
+  updateSaveStates();
+  const u = unsynced();
+  const same = !u.count && !u.edited;
+  const btn = $("syncBtn");
+  btn.classList.toggle("in-sync", same);
+  btn.classList.toggle("not-synced", !same);
+  btn.title = same ? "The editor and the phone match." : "The editor and the phone differ: press Sync to send your changes.";
+  $("projName").textContent = packName || "untitled";
+}
+$("projName").onclick = async () => {
+  const to = await askText("Name of this project?", packName);
+  if (to === null) return;
+  packName = to.trim();
+  refreshAll();
+};
+
+// Saves locally. The editor saves as you go; this confirms it and reminds you that SYNC sends it to the phone.
+function saveLocally(what) {
+  autosave();
+  setStatus(what + " saved in the editor. Nothing reaches the phone until you press SYNC.");
+}
+
+// ---- packs in the project. The active pack is the one being edited: its quests and storylines are the ones in the
+// editor. The other packs wait in the project. Every quest records its pack; a storyline belongs to one pack. ----
+let projectPacks = {};   // the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories}
+let pendingPackRenames = [], pendingPackRemovals = [];   // made in the editor, applied on the phone at the next SYNC
+function packNamesAll() { return [...new Set([packName, ...Object.keys(projectPacks)])]; }
+// Makes {name} the active pack (an empty pack if the project has no pack of that name yet).
+function activatePack(name) {
+  const p = projectPacks[name] || { quests: [], storyNames: {}, synced: null, saved: null, savedStories: {} };
+  delete projectPacks[name];
+  packName = name; quests = p.quests; storyNames = p.storyNames;
+  syncedSnapshot = p.synced; savedPack = p.saved; savedStories = p.savedStories;
+  selected = quests.length ? 0 : null; focusStory = null;
+}
+function switchPack(name) {
+  if (name === packName) return;
+  projectPacks[packName] = { quests, storyNames, synced: syncedSnapshot, saved: savedPack, savedStories };
+  activatePack(name);
+  refreshAll();
+}
+// Every pack in the project, the active one included: { pack, quests, storyNames } (the project view).
+function allPacks() {
+  return [{ pack: packName, quests, storyNames },
+    ...Object.entries(projectPacks).map(([pack, p]) => ({ pack, quests: p.quests, storyNames: p.storyNames }))];
+}
+let phonePacks = [];   // the packs on the phone (refreshed on connect)
+function renderPackList() {
+  const sel = $("phonePack");
+  const inProject = packNamesAll();
+  const names = [...inProject, ...phonePacks.filter((n) => !inProject.includes(n))];
+  sel.innerHTML = "";
+  names.sort().forEach((name) => {
+    const o = document.createElement("option");
+    o.value = name;
+    o.textContent = (name || "(untitled)") + (inProject.includes(name) ? "" : "  (on phone)");
+    sel.appendChild(o);
+  });
+  sel.value = packName;
+}
+function storyIdsIn(qs) { return [...new Set(qs.map((q) => q.chainId).filter(isStoryId))]; }
+function projectState() {
+  return JSON.parse(JSON.stringify({ packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack,
+    savedStories, projectPacks, pendingPackRenames, pendingPackRemovals }));
+}
+function restoreProjectState(s) {
+  ({ packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack, savedStories,
+    projectPacks, pendingPackRenames, pendingPackRemovals } = s);
+}
+
+// Loads a pack from the phone into the project and makes it the active pack. A pack of that name is replaced.
+async function loadCollection(name) {
+  if (!name) return;
+  if (name === packName && unsynced().edited && !confirm("The pack has changes that are not on the phone. Loading \"" + name + "\" replaces them (Undo brings them back). Load anyway?")) return;
+  try {
+    const pack = await (await phoneFetch("/api/export?pack=" + encodeURIComponent(name))).json();
+    undoSnapshot = projectState();
+    const n = loadPackObject(pack, name);
+    $("phoneUndo").hidden = false;
+    setStatus("Loaded " + n + " quest(s) of \"" + name + "\" from the phone. Undo load brings back the previous content.");
+  } catch (err) { setStatus("Load failed: " + err.message); pingPhone(); renderPackList(); }
+}
+// One list: a pack of the project becomes active; a pack only on the phone is loaded into the project.
+$("phonePack").onchange = () => {
+  const n = $("phonePack").value;
+  if (packNamesAll().includes(n)) switchPack(n); else loadCollection(n);
+};
+
+// New pack: an empty pack in the project, made active. Quests made now belong to it.
+$("packNew").onclick = async () => {
+  const name = await askText("Name of the new pack?");
+  if (name === null) return;
+  const n = name.trim();
+  if (packNamesAll().includes(n)) { setStatus("A pack named \"" + n + "\" is already in the project."); return; }
+  switchPack(n);
+  setStatus("Pack \"" + (n || "(untitled)") + "\" started (no quests yet).");
+};
+$("phoneSave").onclick = () => { savedPack = looseSnapshot(); saveLocally("The pack"); };
+
+$("phoneUndo").onclick = () => {
+  if (!undoSnapshot) return;
+  restoreProjectState(undoSnapshot);
+  undoSnapshot = null;
+  $("phoneUndo").hidden = true;
+  refreshAll();
+  setStatus("Undone: the editor has its previous content again.");
+};
+
+// Renames the active pack in the editor. SYNC renames it on the phone.
+$("phoneRename").onclick = async () => {
+  const from = packName;
+  const to = await askText("New name for this pack?", from);
+  if (to === null || !to.trim() || to.trim() === from) return;
+  const n = to.trim();
+  if (packNamesAll().includes(n)) { setStatus("A pack named \"" + n + "\" is already in the project."); return; }
+  packName = n;
+  refreshAll();
+  setStatus("Pack renamed in the editor. SYNC renames it on the phone.");
+};
+
+// Deletes the active pack from the project. SYNC removes it from the phone too.
+$("phoneRemove").onclick = () => {
+  if (!confirm("Delete the pack \"" + (packName || "(untitled)") + "\" from the project? SYNC removes it from the phone too.")) return;
+  pendingPackRemovals.push(packName);
+  const next = Object.keys(projectPacks)[0];
+  activatePack(next !== undefined ? next : "");   // takes the next pack without keeping this one
+  refreshAll();
+  setStatus("Pack deleted in the editor. SYNC removes it from the phone.");
+};
+
+// SYNC: every pack of the project goes to the phone (the renames, removals and deletions first).
+async function syncToPhone() {
+  if (phoneState !== "CONNECTED") { setStatus("Not connected: press Connect first, then SYNC."); return; }
+  const home = packName;
+  const names = packNamesAll();
+  let added = 0, updated = 0, rejected = 0;
+  try {
+    // A deletion the phone already did is not a failure. Only a lost connection stops the sync.
+    const tolerant = (p) => p.catch((err) => { if (err.network) throw err; });
+    for (const id of pendingDeletes.storylines) await tolerant(phoneFetch("/api/delete-storyline?id=" + encodeURIComponent(id), { method: "POST" }));
+    for (const id of pendingDeletes.quests) await tolerant(phoneFetch("/api/delete-quest?id=" + encodeURIComponent(id), { method: "POST" }));
+    // No rename call: a pack sent under its new name moves its quests to it (the old name empties on the phone).
+    for (const name of pendingPackRemovals) await tolerant(phoneFetch("/api/remove-pack?pack=" + encodeURIComponent(name), { method: "POST" }));
+    pendingDeletes = { quests: [], storylines: [] };
+    pendingPackRemovals = [];
+    for (const name of names) {
+      switchPack(name);   // the pack being sent is the active one
+      const pack = buildPack();
+      pack.name = collectionName();
+      const res = await phoneUpsert(pack);
+      added += res.added; updated += res.updated; rejected += res.invalid;
+      syncedSnapshot = packSnapshot();
+    }
+    autosave();
+    await refreshPackList();
+    await fetchOverview();
+    setStatus("Synced " + names.length + " pack(s) to the phone: added " + added + ", updated " + updated + ", rejected " + rejected + " (the phone could not read them).");
+  } catch (err) {
+    setStatus("Sync failed, the editor keeps its changes: " + err.message);
+    pingPhone();
+  } finally {
+    if (packName !== home) switchPack(home);
+    updateSyncInfo();
+  }
+}
+$("syncBtn").onclick = syncToPhone;
+
+
+// ---- storylines (left column): the editor's storylines. Their changes reach the phone at SYNC. ----
+function currentQuest() { return selected === null ? undefined : quests[selected]; }
+// The storyline picked in the dropdown. Kept while you work on quests; a quest selected in the list resets it.
+let focusStory = null;
+// Local saves, separate from the phone: the pack as last saved (snapshot) and each storyline as last saved.
+let savedPack = null, savedStories = {};
+// The pack as it is in the editor, complete or not: a local save does not need a valid pack.
+function looseSnapshot() {
+  try { return JSON.stringify({ name: packName, storyNames, quests: quests.map(toEntry) }); } catch (e) { return null; }
+}
+function storySnapshot(id) {
+  try { return JSON.stringify({ name: storyNames[id] || id, quests: storylineQuests(id).map(toEntry) }); } catch (e) { return null; }
+}   // null = follow the selected quest
+$("phoneStory").onchange = () => { focusStory = $("phoneStory").value; refreshAll(); };
+function refreshStories() {
+  const sel = $("phoneStory");
+  const ids = new Set(Object.keys(storyNames).filter(isStoryId));
+  quests.forEach((q) => { if (isStoryId(q.chainId)) ids.add(q.chainId); });
+  // "" = the quests without a storyline. The list shows only the chosen storyline's quests.
+  const chosen = focusStory !== null ? focusStory : ((currentQuest() || {}).chainId || "");
+  sel.innerHTML = '<option value="">(no storyline)</option>';
+  [...ids].sort().forEach((id) => {
+    const o = document.createElement("option");
+    o.value = id; o.textContent = storyNames[id] || id;   // the ID is shown in the "This quest" panel
+    sel.appendChild(o);
+  });
+  sel.value = ids.has(chosen) ? chosen : "";
+}
+function renderStoryPanel() {
+  const q = currentQuest();
+  refreshStories();   // selects the storyline to show: the one picked, else this quest's
+  const id = $("phoneStory").value;
+  // The shown storyline's ID and number of steps, each on its own line.
+  $("storyCurrent").innerHTML = isStoryId(id)
+    ? "Pack: " + esc(packName || "untitled") + "<br>ID: " + esc(id) + "<br>" + storylineQuests(id).length + " step(s), " + (storylineSteps(id) ? "OK" : "BROKEN")
+    : "No storyline. Press New to start one.";
+  $("f_savequest").disabled = !q;
+  $("storyLoad").disabled = !q || !isStoryId(id);
+}
+// New storyline: an empty storyline, selected. No quest moves; the current quest stays in its storyline.
+// Press Load to put the current quest into it.
+$("f_newsto").onclick = async () => {
+  const name = await askText("Name of the new storyline?");
+  if (!name || !name.trim()) return;
+  const id = newStorylineId();
+  storyNames[id] = name.trim().slice(0, 40);
+  focusStory = id;
+  refreshAll();
+  setStatus("Storyline \"" + storyNames[id] + "\" started (no quests yet). Press Load to add the selected quest to it.");
+};
+$("f_savesto").onclick = () => {
+  const id = $("phoneStory").value;
+  if (isStoryId(id)) savedStories[id] = storySnapshot(id);
+  saveLocally("This storyline");
+};
+// Load (storyline): puts the selected storyline into the selected quest, as its next step.
+$("storyLoad").onclick = () => {
+  const q = currentQuest();
+  const id = $("phoneStory").value;
+  if (!q) return;
+  if (!isStoryId(id)) { setStatus("Pick a storyline first."); return; }
+  if (q.chainId === id) { setStatus("This quest is already in that storyline."); return; }
+  const step = storylineQuests(id).length + 1;   // counted before this quest joins
+  detachFromStoryline(q);
+  q.chainId = id;
+  q.chainIndex = step;
+  focusStory = id;   // the list shows the storyline the quest joined
+  refreshAll();
+  setStatus("Quest added to \"" + (storyNames[id] || id) + "\" as step " + q.chainIndex + ".");
+};
+$("storyRename").onclick = async () => {
+  const id = $("phoneStory").value;
+  if (!id || !isStoryId(id)) return;
+  const to = await askText("New name for this storyline?", storyNames[id] || "");
+  if (!to || !to.trim()) return;
+  storyNames[id] = to.trim().slice(0, 40);
+  refreshAll();
+  setStatus("Storyline renamed in the editor. SYNC sends the new name to the phone.");
+};
+// Deletes the storyline and its quests from the editor. SYNC removes them from the phone too.
+$("storyDelete").onclick = () => {
+  const id = $("phoneStory").value;
+  if (!id || !isStoryId(id)) return;
+  const members = storylineQuests(id);
+  if (!confirm("Delete this storyline and its " + members.length + " quest(s) from the editor? SYNC removes them from the phone too.")) return;
+  pendingDeletes.storylines.push(id);
+  const current = currentQuest();
+  quests = quests.filter((q) => q.chainId !== id);
+  delete storyNames[id];
+  selected = current && quests.includes(current) ? quests.indexOf(current) : (quests.length ? 0 : null);
+  refreshAll();
+  setStatus("Storyline deleted in the editor. SYNC removes it from the phone.");
+};
+
+// The editor's own text box. window.prompt() does nothing in the laptop app (Electron), so the renames use this.
+// Resolves to the typed text, or null on Cancel.
+function askText(message, initial = "") {
+  return new Promise((resolve) => {
+    const input = $("askInput");
+    $("askMsg").textContent = message;
+    input.value = initial;
+    $("askBox").hidden = false;
+    input.focus(); input.select();
+    const done = (value) => {
+      $("askBox").hidden = true;
+      $("askOk").onclick = null; $("askCancel").onclick = null; input.onkeydown = null;
+      resolve(value);
+    };
+    $("askOk").onclick = () => done(input.value);
+    $("askCancel").onclick = () => done(null);
+    input.onkeydown = (e) => { if (e.key === "Enter") done(input.value); else if (e.key === "Escape") done(null); };
+  });
+}
+
+// Route panel: drag the splitter to resize it, or hide it; the width and the hidden state are kept in this browser.
+function setRightWidth(px) {
+  const w = Math.max(180, Math.min(Math.round(px), Math.round(window.innerWidth * 0.6)));
+  $("right").style.width = w + "px";
+  localStorage.setItem("pdRightWidth", String(w));
+  map.invalidateSize();
+}
+function setFormHidden(hidden) {
+  document.body.classList.toggle("formHidden", hidden);
+  $("toggleForm").textContent = hidden ? "Show editor" : "Hide editor";
+  localStorage.setItem("pdFormHidden", hidden ? "1" : "");
+  map.invalidateSize();
+}
+function setMapHidden(hidden) {
+  document.body.classList.toggle("mapHidden", hidden);
+  $("toggleMap").textContent = hidden ? "Show map" : "Hide map";
+  localStorage.setItem("pdMapHidden", hidden ? "1" : "");
+  if (!hidden) map.invalidateSize();
+}
+function setRightHidden(hidden) {
+  document.body.classList.toggle("rightHidden", hidden);
+  $("toggleRight").textContent = hidden ? "◂" : "Hide route";
+  $("toggleRight").title = hidden ? "Show route" : "Hide route";
+  localStorage.setItem("pdRightHidden", hidden ? "1" : "");
+  map.invalidateSize();
+}
+{
+  const splitter = $("splitter");
+  splitter.addEventListener("pointerdown", (e) => { splitter.setPointerCapture(e.pointerId); splitter.classList.add("dragging"); });
+  splitter.addEventListener("pointermove", (e) => {
+    if (splitter.hasPointerCapture(e.pointerId)) setRightWidth($("right").getBoundingClientRect().right - e.clientX);
+  });
+  splitter.addEventListener("pointerup", (e) => { splitter.releasePointerCapture(e.pointerId); splitter.classList.remove("dragging"); });
+  $("toggleRight").onclick = () => setRightHidden(!document.body.classList.contains("rightHidden"));
+  $("toggleMap").onclick = () => setMapHidden(!document.body.classList.contains("mapHidden"));
+  setMapHidden(localStorage.getItem("pdMapHidden") === "1");
+  $("toggleForm").onclick = () => setFormHidden(!document.body.classList.contains("formHidden"));
+  setFormHidden(localStorage.getItem("pdFormHidden") === "1");
+  $("right").style.width = Math.max(180, Number(localStorage.getItem("pdRightWidth")) || 260) + "px";
+  setRightHidden(localStorage.getItem("pdRightHidden") === "1");
+}
+
+if (SERVED_BY_PHONE) { document.body.classList.add("gated"); $("gate").hidden = false; }
+loadAutosave();
+renderPackList();
+renderList();
+renderForm();
+renderMarkers();
+renderRoute();
+phoneStart();
+</script>
+</body>
+</html>
