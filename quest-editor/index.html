@@ -22,10 +22,11 @@
   body.pipboy #form #f_terr, body.pipboy #form #f_code, body.pipboy #form #f_gate_geo, body.pipboy #form #f_gate_code { border-color: var(--fg); color: var(--fg); }
 
   body { margin: 0; font: 16px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; color: #111; }
-  #topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; padding: 6px 8px; border-bottom: 1px solid #ccc; }
+  #topbar { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; padding: 6px 8px; border-bottom: 1px solid #ccc; }
   #topbar .group { width: auto; padding: 0; }
   /* a vertical line after Save file, like the one after the PIPQUEST title */
-  #topbar .saveDivider { border-right: 2px solid #ccc; padding-right: 14px; }
+  #topbar .saveDivider { border-right: 2px solid #ccc; padding-right: 14px; align-self: stretch; }
+  #topbar #coffee { position: absolute; left: 8px; top: 6px; font-size: 13px; color: #555; }
   body.pipboy #topbar .saveDivider { border-right-color: var(--fg); }
   #topbar #status { width: 100%; min-height: 1.2em; }
   #wrap { display: flex; flex: 1; min-height: 0; width: 100%; }
@@ -172,7 +173,7 @@
   body.pipboy #phone input { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); font: inherit; }
   body.pipboy #topbar { border-bottom-color: var(--fg); }
   .group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; width: 100%; padding: 4px 0; }
-  body.pipboy #topbar #pbTitle { display: block; padding: 4px 14px 4px 0; border-bottom: 0; border-right: 2px solid var(--fg); font-size: 17px; letter-spacing: 2px; white-space: nowrap;
+  body.pipboy #topbar #pbTitle { display: block; align-self: stretch; padding: 4px 14px 4px 0; border-bottom: 0; border-right: 2px solid var(--fg); font-size: 17px; letter-spacing: 2px; white-space: nowrap;
     color: var(--fg); text-shadow: 0 0 8px rgba(var(--glow), 0.8); }
   body.pipboy #pbTitle[hidden] { display: none; }
   body.pipboy #pbTitle .pbVersion { display: block; font-size: 11px; letter-spacing: 1px; opacity: .7; }
@@ -237,6 +238,7 @@
   </div>
 </div>
 <div id="topbar">
+    <a id="coffee" href="https://buymeacoffee.com/grootger" target="_blank" rel="noopener">Buy me a coffee</a>
     <div id="pbTitle" hidden>PIPQUEST // EDITOR<span class="pbVersion">v0.9.0</span></div>
     <div class="group"><button id="openProject">Load file</button></div>
     <div class="projBox"><span class="projLabel">Project name</span><strong id="projName" title="Click to rename the project"></strong></div>
@@ -946,6 +948,8 @@ function refreshProblems() {
 }
 
 function select(i) {
+  document.body.classList.remove("formHidden");   // choosing or creating a quest shows the form (not saved: hidden again on load)
+  $("toggleForm").textContent = "Hide editor";
   selected = i;
   focusStory = null;   // the storyline panel and list follow the quest again
   refreshAll();
@@ -2023,7 +2027,7 @@ function setRightHidden(hidden) {
   document.body.classList.toggle("rightHidden", hidden);
   $("toggleRight").textContent = hidden ? "◂" : "Hide route";
   $("toggleRight").title = hidden ? "Show route" : "Hide route";
-  localStorage.setItem("pdRightHidden", hidden ? "1" : "");
+  localStorage.setItem("pdRightHidden", hidden ? "1" : "0");
   map.invalidateSize();
 }
 {
@@ -2037,9 +2041,9 @@ function setRightHidden(hidden) {
   $("toggleMap").onclick = () => setMapHidden(!document.body.classList.contains("mapHidden"));
   setMapHidden(localStorage.getItem("pdMapHidden") === "1");
   $("toggleForm").onclick = () => setFormHidden(!document.body.classList.contains("formHidden"));
-  setFormHidden(localStorage.getItem("pdFormHidden") === "1");
+  setFormHidden(true);   // hidden until a quest is created or selected
   $("right").style.width = Math.max(180, Number(localStorage.getItem("pdRightWidth")) || 260) + "px";
-  setRightHidden(localStorage.getItem("pdRightHidden") === "1");
+  setRightHidden(localStorage.getItem("pdRightHidden") !== "0");   // route panel hidden by default
 }
 
 if (SERVED_BY_PHONE) { document.body.classList.add("gated"); $("gate").hidden = false; }

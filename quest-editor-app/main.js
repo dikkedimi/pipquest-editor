@@ -2,7 +2,7 @@
 // The page (tools/quest-editor/index.html, copied into www/ by scripts/sync.js) is served from pdapp://editor/
 // so it runs the same way it does on the phone: fetch, localStorage, the Monofonto font, relative vendor paths.
 
-const { app, BrowserWindow, protocol, ipcMain, dialog, session, net } = require("electron");
+const { app, BrowserWindow, protocol, ipcMain, dialog, session, net, shell } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const fs = require("fs");
@@ -63,6 +63,12 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true
     }
+  });
+  // web links (e.g. the coffee link) open in the browser, never in a new app window or in this one
+  const openOutside = (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); };
+  win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith(`${SCHEME}://`)) { event.preventDefault(); openOutside(url); }
   });
   win.loadURL(`${SCHEME}://editor/`);
   return win;
