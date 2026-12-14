@@ -322,7 +322,8 @@ const VECTOR = { id: "PIP-DEADBEEF", code: "TEST", hash: "8f054bd359e4c3403d65df
 // A quest is a plain object. `code` is the plain secret, kept in memory only: it is never exported.
 let quests = [];
 let selected = null;   // index into quests
-let packName = "";
+let packName = "";      // the active pack (the one being edited)
+let projectName = "";   // the project's own name: kept when packs are switched, renamed or added
 const map = L.map("map").setView([53.2194, 6.5665], 15);
 // PDOK background map (Dutch government, free, no key). OpenStreetMap blocked file:// pages, so it isn't used here.
 L.tileLayer("https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png", {
@@ -524,7 +525,7 @@ function toEntry(q) {
 // Autosave in this browser's local storage (survives closing the browser). Plain codes are never stored: only hashes.
 const STORE_KEY = "pipquest-editor-v1";
 function projectData() {
-  return { project: 1, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
+  return { project: 1, title: projectName, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
     packs: projectPacks, pendingPackRenames, pendingPackRemovals,
     quests: quests.map(({ code, ...q }) => q) };   // code omitted on purpose
 }
@@ -559,6 +560,8 @@ function applyProjectData(d) {
       savedStories: old.savedStories && typeof old.savedStories === "object" ? old.savedStories : {} };
   });
   packName = active;
+  // Files saved before the project had its own name: the project takes the name of its active pack.
+  projectName = typeof d.title === "string" ? d.title : active;
   quests = groups[active] || [];
   storyNames = activeNames;
   projectPacks = others;
@@ -1038,7 +1041,7 @@ $("saveProject").onclick = () => {
   const blob = new Blob([JSON.stringify(projectData(), null, 2) + "\n"], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "quest-editor-project.json";   // move it into tools/quest-editor/ to keep it with the repo
+  a.download = (projectName || "quest-editor-project").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".project.json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   setStatus("Project saved (no plain codes in it). Codes must be retyped to change them.");
@@ -1586,12 +1589,12 @@ function updateSyncInfo() {
   btn.classList.toggle("in-sync", same);
   btn.classList.toggle("not-synced", !same);
   btn.title = same ? "The editor and the phone match." : "The editor and the phone differ: press Sync to send your changes.";
-  $("projName").textContent = packName || "untitled";
+  $("projName").textContent = projectName || "untitled";
 }
 $("projName").onclick = async () => {
-  const to = await askText("Name of this project?", packName);
+  const to = await askText("Name of this project?", projectName);
   if (to === null) return;
-  packName = to.trim();
+  projectName = to.trim();
   refreshAll();
 };
 
@@ -1641,11 +1644,11 @@ function renderPackList() {
 }
 function storyIdsIn(qs) { return [...new Set(qs.map((q) => q.chainId).filter(isStoryId))]; }
 function projectState() {
-  return JSON.parse(JSON.stringify({ packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack,
+  return JSON.parse(JSON.stringify({ projectName, packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack,
     savedStories, projectPacks, pendingPackRenames, pendingPackRemovals }));
 }
 function restoreProjectState(s) {
-  ({ packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack, savedStories,
+  ({ projectName, packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack, savedStories,
     projectPacks, pendingPackRenames, pendingPackRemovals } = s);
 }
 
