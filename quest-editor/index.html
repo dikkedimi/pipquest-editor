@@ -24,6 +24,9 @@
   body { margin: 0; font: 16px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; color: #111; }
   #topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; padding: 6px 8px; border-bottom: 1px solid #ccc; }
   #topbar .group { width: auto; padding: 0; }
+  /* a vertical line after Save file, like the one after the PIPQUEST title */
+  #topbar .saveDivider { border-right: 2px solid #ccc; padding-right: 14px; }
+  body.pipboy #topbar .saveDivider { border-right-color: var(--fg); }
   #topbar #status { width: 100%; min-height: 1.2em; }
   #wrap { display: flex; flex: 1; min-height: 0; width: 100%; }
   #side { width: 270px; border-right: 1px solid #ccc; display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
@@ -44,7 +47,7 @@
   body.pipboy #rightBar { border-bottom-color: var(--fg); }
   /* map hidden: only its Show button stays on the bar */
   /* form hidden: the map takes the rest of the centre column */
-  body.formHidden #form, body.formHidden #formBar .muted, body.formHidden #f_title { display: none; }
+  body.formHidden #form, body.formHidden #formBar .muted, body.formHidden #f_title, body.formHidden #f_newid, body.formHidden #f_id { display: none; }
   body.formHidden #map { flex: 1 1 auto; height: auto; min-height: 0; }
   #phoneSave.is-unsaved, #f_savesto.is-unsaved, #f_savequest.is-unsaved { background: #b71c1c; color: #fff; border: 1px solid #b71c1c; }
   #phoneSave.is-saved, #f_savesto.is-saved, #f_savequest.is-saved { background: #2e7d32; color: #fff; border: 1px solid #2e7d32; }
@@ -64,11 +67,25 @@
   #routeInfo .big { font-size: 15px; font-weight: 600; }
   #form { padding: 10px; overflow-y: auto; flex: 1; min-width: 0; }
   #form label { display: block; margin-top: 8px; font-weight: 600; }
-  #form input, #form select, #form textarea { width: 100%; max-width: 340px; box-sizing: border-box; padding: 4px; margin-top: 2px; }
-  #form textarea { max-width: 520px; }
+  #form input, #form select, #form textarea { width: 100%; max-width: 220px; box-sizing: border-box; padding: 4px; margin-top: 2px; }
+  #form textarea { max-width: 100%; }
   #form input[type=checkbox] { width: auto; max-width: none; }
-  #form .row { display: flex; gap: 8px; }
-  #form .row > div { flex: 1; }
+  /* two columns: corresponding fields stack inside one column; the time window is a box in the right column */
+  #form { display: flex; align-items: flex-start; gap: 18px; }
+  #form .fcol { flex: 1 1 0; min-width: 0; }
+  #form .wdRow { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+  #form .winBox { background: #f1f4f6; padding: 8px 10px; margin-top: 12px; border-radius: 6px; }
+  body.pipboy #form .winBox { background: rgba(var(--glow), 0.07); border: 1px solid var(--fg-dim); }
+  #form #f_moon_box { margin-top: 4px; }
+  #form .dateRow { display: flex; gap: 8px; }
+  #form .dateRow > div { flex: 1 1 0; min-width: 0; }
+  #form .dateRow input { max-width: none; }
+  #form .pair { display: flex; gap: 8px; align-items: flex-start; }
+  #form .pair > div { flex: 1 1 0; min-width: 0; }
+  #form label.secTitle { display: block; font-size: 16px; margin-top: 14px; }
+  #form .winBox > label.secTitle:first-child { margin-top: 0; }
+  /* one size for the title label, the quest ID and the section titles */
+  body #formBar .muted, body #formBar .idText, body #form label.secTitle { font-size: 16px; }
   /* numbers, dates and times need few characters: keep them narrow so the form has room */
   #form #f_diff, #form #f_terr, #form #f_lat, #form #f_lng, #form #f_step, #form #f_tol, #form #f_acc,
   #form #f_sunmin, #form #f_seadays, #form #f_tfrom, #form #f_tto, #form #f_dfrom, #form #f_dto { max-width: 110px; }
@@ -221,11 +238,9 @@
 </div>
 <div id="topbar">
     <div id="pbTitle" hidden>PIPQUEST // EDITOR<span class="pbVersion">v0.9.0</span></div>
+    <div class="group"><button id="openProject">Load file</button></div>
     <div class="projBox"><span class="projLabel">Project name</span><strong id="projName" title="Click to rename the project"></strong></div>
-    <div class="group">
-      <button id="saveProject">Save file</button>
-      <button id="openProject">Load file</button>
-    </div>
+    <div class="group saveDivider"><button id="saveProject">Save file</button></div>
     <div class="group"><span class="muted">THEME</span>
       <select id="themeSel" title="Colour theme"><option value="green">Green</option><option value="amber">Amber</option><option value="blue">Blue</option><option value="mono">Mono</option></select></div>
     <input type="file" id="projectFile" accept="application/json,.json" hidden>
@@ -296,7 +311,7 @@
       </div>
       <button id="toggleMap" type="button" style="margin-left:auto">Hide map</button></div>
     <div id="map"></div>
-    <div id="formBar"><span class="muted">TITLE</span><input id="f_title" type="text" autocomplete="off"><button id="toggleForm" type="button">Hide editor</button><button id="f_savequest" type="button" disabled>Save quest</button></div>
+    <div id="formBar"><span class="muted">TITLE</span><input id="f_title" type="text" autocomplete="off"><button id="f_newid" type="button">New ID</button><span id="f_id" class="idText"></span><button id="toggleForm" type="button">Hide editor</button><button id="f_savequest" type="button" disabled>Save quest</button></div>
     <div id="form"></div>
   </div>
   <div id="splitter" title="Drag to resize the route panel"></div>
@@ -391,7 +406,7 @@ function newId() {
 
 function blankQuest() {
   return {
-    id: newId(), title: "", description: "", author: phoneCallsign, pack: packName, difficulty: 1.5, terrain: 1.5,
+    id: newId(), title: "", description: "", author: phoneCallsign, pack: packName, difficulty: 1, terrain: 1,
     lat: 53.2194, lng: 6.5665, secretHash: "", code: "", gate: { geo: true, code: true },
     chainId: "", chainIndex: "", moon: null, fixAccuracy: "",
     win: { dates: "", time: null, weekdays: [], sun: null, season: null }
@@ -506,6 +521,38 @@ function winProblems(q) {
 }
 
 // Entry in the pack format (docs/quest-pack.md). No plain code, ever.
+// ---- journey: the walk into each quest of a storyline, from the quest before it (the phone's XP uses it). The route
+// panel measures the walk and keeps it on the quest with the two spots it joins. A moved spot makes the walk outdated:
+// the quest then exports no journey until its storyline is measured again. The first quest of a storyline has none. ----
+const legKey = (a, b) => a.lat.toFixed(6) + "," + a.lng.toFixed(6) + ">" + b.lat.toFixed(6) + "," + b.lng.toFixed(6);
+// pts: the storyline's spotted quests in order; r: the route result (r.legs[i] joins pts[i] and pts[i + 1])
+function storeJourneys(pts, r) {
+  r.legs.forEach((l, i) => {
+    const to = pts[i + 1];
+    // only a walk whose path, elevation and water are all known is measured
+    to.journey = r.routed && !r.elevError && l.water !== null
+      ? { key: legKey(pts[i], to), distanceM: Math.round(l.m), climbM: Math.round(l.gain), waterCrossings: l.water }
+      : null;
+  });
+  autosave();
+}
+// The journey as exported, or null.
+function journeyFor(q) {
+  if (!q.journey || !isStoryId(q.chainId)) return null;
+  const seq = storylineQuests(q.chainId).filter(spotted);
+  const i = seq.indexOf(q);
+  if (i < 1 || q.journey.key !== legKey(seq[i - 1], q)) return null;
+  const { distanceM, climbM, waterCrossings } = q.journey;
+  return { distanceM, climbM, waterCrossings };
+}
+// How many walks in the project have no measured journey yet.
+function journeysMissing() {
+  return quests.filter((q) => isStoryId(q.chainId) && spotted(q)).filter((q) => {
+    const seq = storylineQuests(q.chainId).filter(spotted);
+    return seq.indexOf(q) > 0 && !journeyFor(q);
+  }).length;
+}
+
 function toEntry(q) {
   const e = {
     id: q.id, title: q.title.trim(), description: q.description.trim(), author: q.author.trim() || "PipQuest",
@@ -515,6 +562,8 @@ function toEntry(q) {
   if (q.chainId.trim()) { e.chainId = q.chainId.trim(); e.chainIndex = Number(q.chainIndex); }
   const rule = windowRuleOf(q);
   if (rule) e.windowRule = rule;
+  const journey = journeyFor(q);
+  if (journey) e.journey = journey;
   if (String(q.fixAccuracy).trim() !== "") e.fixAccuracy = Number(q.fixAccuracy);
   const g = gateOf(q);
   if (!(g.geo && g.code)) e.gate = g;
@@ -715,88 +764,89 @@ function field(label, id, value, type = "text", extra = "") {
   return `<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(value)}" ${extra}>`;
 }
 
+// Moon phases a window can use. The phone reads "new" as new moon and anything else as full moon (see the pack format).
+const MOON_PHASES = [["new", "new moon"], ["waxing-crescent", "waxing crescent"], ["first-quarter", "first quarter"],
+  ["waxing-gibbous", "waxing gibbous"], ["full", "full moon"], ["waning-gibbous", "waning gibbous"],
+  ["last-quarter", "last quarter"], ["waning-crescent", "waning crescent"]];
+
 function renderForm() {
   renderStoryPanel();
   const title = $("f_title");   // the title sits in the Save quest bar
   title.disabled = selected === null;
   const wanted = selected === null ? "" : quests[selected].title;
   if (title.value !== wanted) title.value = wanted;
+  $("f_id").textContent = selected === null ? "" : quests[selected].id;   // the ID sits in the title bar
+  $("f_newid").disabled = selected === null;
   if (selected === null) { $("form").innerHTML = '<p class="muted">Select or create a quest.</p>'; return; }
   const q = quests[selected];
   const m = q.moon;
   const dates = windowDatesOf(q.win || {});
   const probs = problems(q);
   $("form").innerHTML = `
-    <div class="descHead"><label for="f_desc">Description</label>
-      <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
-        <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="${esc(q.lng)}"></div></div>
-    <textarea id="f_desc" rows="10">${esc(q.description)}</textarea>
-    ${field("Author", "f_author", q.author)}
-    <div class="row">
-      <div>${field("Difficulty (1-5)", "f_diff", q.difficulty, "number", 'step="0.5" min="1" max="5"')}</div>
-      <div>${field("Terrain (1-5)", "f_terr", q.terrain, "number", 'step="0.5" min="1" max="5"')}</div>
-    </div>
-    <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>
+    <div class="fcol">
+      <div class="descHead"><label for="f_desc">Description</label>
+        <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
+          <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="${esc(q.lng)}"></div></div>
+      <textarea id="f_desc" rows="10">${esc(q.description)}</textarea>
+      ${field("Author", "f_author", q.author)}
+      ${field("Difficulty (1-5)", "f_diff", q.difficulty, "number", 'step="0.5" min="1" max="5"')}
+      ${field("Terrain (1-5)", "f_terr", q.terrain, "number", 'step="0.5" min="1" max="5"')}
+      <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>
 
-    <label>ID</label>
-    <div class="row"><div><span id="f_id" class="idText">${esc(q.id)}</span></div>
-      <div style="flex:0 0 auto"><button id="f_newid" type="button">New ID</button></div></div>
+      <label class="secTitle">Completion (at least one)</label>
+      <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ${gateOf(q).geo ? "checked" : ""} style="width:auto"> Geo checkpoint: be at the spot</label>
+      <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ${gateOf(q).code ? "checked" : ""} style="width:auto"> Secret code: type the code there</label>
+      <div id="f_codeBox" style="${gateOf(q).code ? "" : "display:none"}">
+      <label for="f_code">Secret code</label>
+      <input id="f_code" type="text" value="${esc(q.code)}" placeholder="${q.secretHash ? "hash set (type to change)" : "type the code"}" autocomplete="off">
+      <div class="muted">Hashed in this browser. Only the hash goes into the pack. ${q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : ""}</div>
+      </div>
 
-    <label>Completion (at least one)</label>
-    <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ${gateOf(q).geo ? "checked" : ""} style="width:auto"> Geo checkpoint: be at the spot</label>
-    <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ${gateOf(q).code ? "checked" : ""} style="width:auto"> Secret code: type the code there</label>
-    <div id="f_codeBox" style="${gateOf(q).code ? "" : "display:none"}">
-    <label for="f_code">Secret code</label>
-    <input id="f_code" type="text" value="${esc(q.code)}" placeholder="${q.secretHash ? "hash set (type to change)" : "type the code"}" autocomplete="off">
-    <div class="muted">Hashed in this browser. Only the hash goes into the pack. ${q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : ""}</div>
-    </div>
+      ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
 
-    <label>Storyline (optional)</label>
-    <div class="row">
-      <div><select id="f_chain">${storylineOptions(q.chainId)}</select></div>
-      <div>${field("Step", "f_step", q.chainIndex, "number", 'min="1"')}</div>
+      <div class="msg ${probs.length ? "err" : "ok"}">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
+      <p><button id="f_delete" type="button">Delete quest</button></p>
     </div>
+    <div class="fcol">
+      <div class="pair">
+        <div><label>Storyline (optional)</label><select id="f_chain">${storylineOptions(q.chainId)}</select></div>
+        <div>${field("Step", "f_step", q.chainIndex, "number", 'min="1"')}</div>
+      </div>
 
-    <label>Time window: other conditions (all set must hold)</label>
-    <div class="muted">Dates, every year (the year is not used)</div>
-    <div class="row">
-      <div><div class="muted">Start</div><input id="f_dfrom" type="date" value="${esc(pickerValue(dates.from))}"></div>
-      <div><div class="muted">End</div><input id="f_dto" type="date" value="${esc(pickerValue(dates.to))}"></div>
-    </div>
-    <div class="muted">Other ranges (optional, e.g. 06-01 to 06-03, comma separated)</div>
-    <input id="f_dextra" type="text" value="${esc(dates.extra)}" placeholder="06-01 to 06-03">
-    <div class="row">
-      <div><div class="muted">From (HH:MM)</div><input id="f_tfrom" type="text" value="${esc(q.win?.time?.from || "")}" placeholder="22:00"></div>
-      <div><div class="muted">To (HH:MM)</div><input id="f_tto" type="text" value="${esc(q.win?.time?.to || "")}" placeholder="02:00"></div>
-    </div>
-    <div class="muted">Weekdays</div>
-    <div class="row">${WEEKDAY_NAMES.map((n, i) => `<label style="margin:0"><input type="checkbox" class="f_wd" value="${i + 1}" ${(q.win?.weekdays || []).includes(i + 1) ? "checked" : ""} style="width:auto"> ${n}</label>`).join("")}</div>
-    <div class="row">
-      <div><div class="muted">Sun event</div><select id="f_sunev">
-        <option value="" ${!q.win?.sun ? "selected" : ""}>none</option>
-        ${["sunrise", "sunset", "noon"].map((e) => `<option value="${e}" ${q.win?.sun?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select></div>
-      <div><div class="muted">within minutes</div><input id="f_sunmin" type="number" min="1" value="${esc(q.win?.sun?.withinMinutes ?? 30)}"></div>
-    </div>
-    <div class="row">
-      <div><div class="muted">Season event</div><select id="f_seaev">
-        <option value="" ${!q.win?.season ? "selected" : ""}>none</option>
-        ${["solstice", "equinox"].map((e) => `<option value="${e}" ${q.win?.season?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select></div>
-      <div><div class="muted">within days</div><input id="f_seadays" type="number" min="0" step="0.5" value="${esc(q.win?.season?.withinDays ?? 2)}"></div>
-    </div>
-    <label><input id="f_moon_on" type="checkbox" ${m ? "checked" : ""} style="width:auto"> Time window: moon night</label>
-    <div class="row" id="f_moon_box" style="${m ? "" : "display:none"}">
-      <div><label for="f_phase">Phase</label>
-        <select id="f_phase"><option value="full" ${(m?.phase ?? "full") === "full" ? "selected" : ""}>full moon</option>
-        <option value="new" ${m?.phase === "new" ? "selected" : ""}>new moon</option></select></div>
-      <div>${field("Tolerance (h)", "f_tol", m?.toleranceHours ?? 0, "number", 'min="0" step="0.5"')}</div>
-      <div><label for="f_night">Night only</label>
-        <input id="f_night" type="checkbox" ${(m?.night ?? true) ? "checked" : ""} style="width:auto"></div>
-    </div>
-
-    ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
-
-    <div class="msg ${probs.length ? "err" : "ok"}">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
-    <p><button id="f_delete" type="button">Delete quest</button></p>`;
+      <div class="winBox">
+        <label class="secTitle">Availability window</label>
+        <div class="muted">all set must hold</div>
+        <div class="muted">Period during a year</div>
+        <div class="dateRow">
+          <div><div class="muted">Start</div><input id="f_dfrom" type="date" value="${esc(pickerValue(dates.from))}"></div>
+          <div><div class="muted">End</div><input id="f_dto" type="date" value="${esc(pickerValue(dates.to))}"></div>
+        </div>
+        <div class="muted">Other ranges (optional, e.g. 06-01 to 06-03, comma separated)</div>
+        <input id="f_dextra" type="text" value="${esc(dates.extra)}" placeholder="06-01 to 06-03">
+        <div class="muted">From (HH:MM)</div><input id="f_tfrom" type="text" value="${esc(q.win?.time?.from || "")}" placeholder="22:00">
+        <div class="muted">To (HH:MM)</div><input id="f_tto" type="text" value="${esc(q.win?.time?.to || "")}" placeholder="02:00">
+        <div class="muted">Weekdays</div>
+        <div class="wdRow">${WEEKDAY_NAMES.map((n, i) => `<label style="margin:0"><input type="checkbox" class="f_wd" value="${i + 1}" ${(q.win?.weekdays || []).includes(i + 1) ? "checked" : ""} style="width:auto"> ${n}</label>`).join("")}</div>
+        <div class="muted">Sun event</div>
+        <select id="f_sunev">
+          <option value="" ${!q.win?.sun ? "selected" : ""}>none</option>
+          ${["sunrise", "sunset", "noon"].map((e) => `<option value="${e}" ${q.win?.sun?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select>
+        <div class="muted">within minutes</div><input id="f_sunmin" type="number" min="1" value="${esc(q.win?.sun?.withinMinutes ?? 30)}">
+        <div class="muted">Season event</div>
+        <select id="f_seaev">
+          <option value="" ${!q.win?.season ? "selected" : ""}>none</option>
+          ${["solstice", "equinox"].map((e) => `<option value="${e}" ${q.win?.season?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select>
+        <div class="muted">within days</div><input id="f_seadays" type="number" min="0" step="1" value="${esc(q.win?.season?.withinDays ?? 2)}">
+        <label style="margin-top:8px"><input id="f_moon_on" type="checkbox" ${m ? "checked" : ""} style="width:auto"> Moon Phase</label>
+        <div id="f_moon_box" style="${m ? "" : "display:none"}">
+          <label for="f_phase">Phase</label>
+          <select id="f_phase">${MOON_PHASES.map(([v, l]) => `<option value="${v}" ${(m?.phase ?? "full") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+          ${field("Tolerance (h)", "f_tol", m?.toleranceHours ?? 0, "number", 'min="0" step="0.5"')}
+          <label for="f_night">Night only</label>
+          <input id="f_night" type="checkbox" ${(m?.night ?? true) ? "checked" : ""} style="width:auto">
+        </div>
+      </div>
+    </div>`;
   bindForm();
 }
 
@@ -1034,7 +1084,8 @@ $("export").onclick = () => {
   a.download = (packName || "quests").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".pack.json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  setStatus("Exported " + quests.length + " quest(s).");
+  const missing = journeysMissing();
+  setStatus("Exported " + quests.length + " quest(s)." + (missing ? " " + missing + " walk(s) have no journey yet: open their storyline's route so the walk is measured." : ""));
 };
 
 $("saveProject").onclick = () => {
@@ -1084,23 +1135,57 @@ function haversine(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-// Elevation for many points, 100 per request.
+// Elevation of a spot does not change, so every value is kept (in memory and in this browser's storage). A route is
+// then only looked up for spots the service has not answered yet: the free service rate-limits repeated requests.
+const ELEV_STORE_KEY = "pipquest-elevation-v1";
+const elevCache = (() => {
+  try { return new Map(Object.entries(JSON.parse(localStorage.getItem(ELEV_STORE_KEY) || "{}"))); } catch (e) { return new Map(); }
+})();
+let elevSaveTimer = null;
+function saveElevCache() {
+  clearTimeout(elevSaveTimer);
+  elevSaveTimer = setTimeout(() => {
+    try { localStorage.setItem(ELEV_STORE_KEY, JSON.stringify(Object.fromEntries(elevCache))); } catch (e) { /* storage full: kept in memory */ }
+  }, 500);
+}
+const elevKey = (p) => p.lat.toFixed(5) + "," + p.lng.toFixed(5);   // about 1 m: fine for elevation
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+// Once the service says its daily limit is used up, no more requests until it resets (midnight UTC): refused
+// requests may still count, so the app does not send them.
+const ELEV_BLOCK_KEY = "pipquest-elevation-blocked-until";
+const ELEV_DAILY_MSG = "the elevation service's daily limit is reached; it resets at midnight UTC (spots already looked up are kept)";
+function elevBlockedUntil() { return Number(localStorage.getItem(ELEV_BLOCK_KEY)) || 0; }
+function blockElevationUntilReset() {
+  const next = new Date();
+  next.setUTCHours(24, 0, 0, 0);
+  localStorage.setItem(ELEV_BLOCK_KEY, String(next.getTime()));
+}
+
+// Elevation for many points: only the ones not known yet, 100 per request, one request at a time.
 async function elevationsFor(points) {
-  const out = [];
-  for (let i = 0; i < points.length; i += 100) {
-    const chunk = points.slice(i, i + 100);
-    const url = ELEVATION_URL + "?latitude=" + chunk.map((p) => p.lat.toFixed(6)).join(",") +
-      "&longitude=" + chunk.map((p) => p.lng.toFixed(6)).join(",");
+  const missing = [...new Set(points.map(elevKey))].filter((k) => !elevCache.has(k));
+  if (missing.length && Date.now() < elevBlockedUntil()) throw new Error(ELEV_DAILY_MSG);
+  for (let i = 0; i < missing.length; i += 100) {
+    const keys = missing.slice(i, i + 100);
+    const url = ELEVATION_URL + "?latitude=" + keys.map((k) => k.split(",")[0]).join(",") +
+      "&longitude=" + keys.map((k) => k.split(",")[1]).join(",");
     let r = null;
-    for (let attempt = 0; attempt < 3; attempt++) {   // the free service rate-limits: back off and retry
+    for (let attempt = 0; attempt < 4; attempt++) {   // rate-limited: wait longer each time, then retry
       r = await fetch(url);
       if (r.status !== 429) break;
-      await new Promise((res) => setTimeout(res, 4000 * (attempt + 1)));
+      const why = await r.text();
+      if (/daily/i.test(why)) { blockElevationUntilReset(); throw new Error(ELEV_DAILY_MSG); }
+      if (attempt < 3) await sleep((Number(r.headers.get("Retry-After")) || 10 * (attempt + 1)) * 1000);
     }
+    if (r.status === 429) throw new Error("the elevation service is busy (429): try again in a few minutes");
     if (!r.ok) throw new Error("elevation service " + r.status);
-    out.push(...(await r.json()).elevation);
+    const values = (await r.json()).elevation;
+    keys.forEach((k, j) => elevCache.set(k, values[j]));
+    saveElevCache();
+    if (i + 100 < missing.length) await sleep(400);   // do not burst
   }
-  return out;
+  return points.map((p) => elevCache.get(elevKey(p)));
 }
 
 // Water areas (BGT "waterdeel", polygons) near the route. Ended registrations are left out.
@@ -1326,6 +1411,7 @@ function renderRoute() {
     table(legsLen.map((m) => ({ m, elev: "...", water: "..." })));
   computeRoute(pts).then((r) => {
     if (token !== routeToken) return;   // a newer route replaced this one
+    storeJourneys(pts, r);
     drawRoutes(r.geoms);   // the walked path
     box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' legs</div>' +
       (r.routed ? '<div class="muted">Walking path (OpenStreetMap foot routing)</div>'
