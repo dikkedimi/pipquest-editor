@@ -524,14 +524,14 @@ function winProblems(q) {
 // ---- journey: the walk into each quest of a storyline, from the quest before it (the phone's XP uses it). The route
 // panel measures the walk and keeps it on the quest with the two spots it joins. A moved spot makes the walk outdated:
 // the quest then exports no journey until its storyline is measured again. The first quest of a storyline has none. ----
-const legKey = (a, b) => a.lat.toFixed(6) + "," + a.lng.toFixed(6) + ">" + b.lat.toFixed(6) + "," + b.lng.toFixed(6);
-// pts: the storyline's spotted quests in order; r: the route result (r.legs[i] joins pts[i] and pts[i + 1])
+const journeyKey = (a, b) => a.lat.toFixed(6) + "," + a.lng.toFixed(6) + ">" + b.lat.toFixed(6) + "," + b.lng.toFixed(6);
+// pts: the storyline's spotted quests in order; r: the route result (r.journeys[i] joins pts[i] and pts[i + 1])
 function storeJourneys(pts, r) {
-  r.legs.forEach((l, i) => {
+  r.journeys.forEach((l, i) => {
     const to = pts[i + 1];
     // only a walk whose path, elevation and water are all known is measured
     to.journey = r.routed && !r.elevError && l.water !== null
-      ? { key: legKey(pts[i], to), distanceM: Math.round(l.m), climbM: Math.round(l.gain), waterCrossings: l.water }
+      ? { key: journeyKey(pts[i], to), distanceM: Math.round(l.m), climbM: Math.round(l.gain), waterCrossings: l.water }
       : null;
   });
   autosave();
@@ -541,7 +541,7 @@ function journeyFor(q) {
   if (!q.journey || !isStoryId(q.chainId)) return null;
   const seq = storylineQuests(q.chainId).filter(spotted);
   const i = seq.indexOf(q);
-  if (i < 1 || q.journey.key !== legKey(seq[i - 1], q)) return null;
+  if (i < 1 || q.journey.key !== journeyKey(seq[i - 1], q)) return null;
   const { distanceM, climbM, waterCrossings } = q.journey;
   return { distanceM, climbM, waterCrossings };
 }
@@ -1123,10 +1123,34 @@ $("selftest").onclick = async () => {
 const ELEVATION_URL = "https://api.open-meteo.com/v1/elevation";
 const ROUTING_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/";   // OSRM walking profile
 const BGT_WATER_URL = "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/waterdeel/items";
-const SAMPLE_M = 60;               // elevation sample spacing along a walked leg (fewer calls to the free service)
+const SAMPLE_M = 60;               // elevation sample spacing along a walked journey (fewer calls to the free service)
 const MAX_WATER_AREA_DEG2 = 0.25;  // larger routes skip the water query
 let routeLayer = null, routeToken = 0;
 const routeCache = new Map();
+
+// Each walked journey is kept under its two spots (saved like the elevation values), so editing one quest re-routes only
+// its journeys. Water is kept per exact bounding box, the same way.
+const JOURNEY_STORE_KEY = "pipquest-journeys-v1", WATER_STORE_KEY = "pipquest-water-v1";
+function loadStore(key) {
+  try { return new Map(Object.entries(JSON.parse(localStorage.getItem(key) || "{}"))); } catch (e) { return new Map(); }
+}
+const journeyCache = loadStore(JOURNEY_STORE_KEY), waterCache = loadStore(WATER_STORE_KEY);
+function saveStore(key, map) {   // storage full: the values stay in memory for this session
+  try { localStorage.setItem(key, JSON.stringify(Object.fromEntries(map))); } catch (e) { /* ignored */ }
+}
+let journeySaveTimer = null, waterSaveTimer = null;
+function saveJourneyCache() { clearTimeout(journeySaveTimer); journeySaveTimer = setTimeout(() => saveStore(JOURNEY_STORE_KEY, journeyCache), 500); }
+function saveWaterCache() { clearTimeout(waterSaveTimer); waterSaveTimer = setTimeout(() => saveStore(WATER_STORE_KEY, waterCache), 500); }
+
+// Elevation lookups sent today (UTC), so the route panel can show how much of the free service is used.
+const ELEV_COUNT_KEY = "pipquest-elevation-count";
+const utcDay = () => new Date().toISOString().slice(0, 10);
+function elevCountToday() {
+  try { const c = JSON.parse(localStorage.getItem(ELEV_COUNT_KEY) || "{}"); return c.day === utcDay() ? c.n : 0; } catch (e) { return 0; }
+}
+function countElevRequests(n) {
+  try { localStorage.setItem(ELEV_COUNT_KEY, JSON.stringify({ day: utcDay(), n: elevCountToday() + n })); } catch (e) { /* ignored */ }
+}
 
 function haversine(a, b) {
   const R = 6371000, toRad = (d) => d * Math.PI / 180;
@@ -1182,6 +1206,7 @@ async function elevationsFor(points) {
     if (!r.ok) throw new Error("elevation service " + r.status);
     const values = (await r.json()).elevation;
     keys.forEach((k, j) => elevCache.set(k, values[j]));
+    countElevRequests(keys.length);
     saveElevCache();
     if (i + 100 < missing.length) await sleep(400);   // do not burst
   }
@@ -1193,11 +1218,13 @@ async function waterNear(pts) {
   const lats = pts.map((p) => p.lat), lngs = pts.map((p) => p.lng), pad = 0.003;
   const s = Math.min(...lats) - pad, n = Math.max(...lats) + pad, w = Math.min(...lngs) - pad, e = Math.max(...lngs) + pad;
   if ((n - s) * (e - w) > MAX_WATER_AREA_DEG2) return null;
-  const url = BGT_WATER_URL + "?bbox=" + [w, s, e, n].map((v) => v.toFixed(5)).join(",") + "&limit=1000&f=json";
-  const r = await fetch(url);
+  const bbox = [w, s, e, n].map((v) => v.toFixed(5)).join(",");
+  if (waterCache.has(bbox)) return waterCache.get(bbox);
+  const r = await fetch(BGT_WATER_URL + "?bbox=" + bbox + "&limit=1000&f=json");
   if (!r.ok) throw new Error("water service " + r.status);
+  const json = await r.json();
   const out = [];
-  (await r.json()).features.forEach((f) => {
+  json.features.forEach((f) => {
     if (f.properties && f.properties.eind_registratie) return;   // removed from the map
     const polys = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.type === "MultiPolygon" ? f.geometry.coordinates : [];
     polys.forEach((rings, k) => {
@@ -1205,7 +1232,11 @@ async function waterNear(pts) {
       out.push({ id: (f.id || f.properties?.lokaal_id || "w") + "#" + k, name: "water", area: true, pts: ring });
     });
   });
-  return out;
+  // the service returns at most 1000 features per request: a full page may have been cut short
+  const result = { features: out, capped: json.features.length >= 1000 };
+  waterCache.set(bbox, result);
+  saveWaterCache();
+  return result;
 }
 
 function ccw(a, b, c) { return (c.lat - a.lat) * (b.lng - a.lng) - (b.lat - a.lat) * (c.lng - a.lng); }
@@ -1221,22 +1252,27 @@ function insideRing(p, ring) {   // ray casting
   }
   return inside;
 }
-// Does the leg a-b pass a water feature? Lines: any crossing. Areas: a crossing or an end inside.
-function legTouches(a, b, feature) {
+// Does the journey a-b pass a water feature? Lines: any crossing. Areas: a crossing or an end inside.
+function journeyTouches(a, b, feature) {
   const f = feature.pts;
   for (let i = 0; i < f.length - 1; i++) if (segmentsCross(a, b, f[i], f[i + 1])) return true;
   if (feature.area && (insideRing(a, f) || insideRing(b, f))) return true;
   return false;
 }
 
-// One walking leg between two quests: the walked path (OSM foot routing) or a straight line if routing is unavailable.
-async function walkingLeg(a, b) {
+// One walking journey between two quests: the walked path (OSM foot routing) or a straight line if routing is unavailable.
+async function walkingJourney(a, b) {
+  const key = journeyKey(a, b);
+  if (journeyCache.has(key)) return journeyCache.get(key);
   const r = await fetch(ROUTING_URL + a.lng.toFixed(6) + "," + a.lat.toFixed(6) + ";" + b.lng.toFixed(6) + "," + b.lat.toFixed(6) +
     "?overview=full&geometries=geojson");
   if (!r.ok) throw new Error("routing service " + r.status);
   const j = await r.json();
   if (j.code !== "Ok" || !j.routes || !j.routes.length) throw new Error("no walking path (" + j.code + ")");
-  return { geom: j.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng })), m: j.routes[0].distance };
+  const journey = { geom: j.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng })), m: j.routes[0].distance };
+  journeyCache.set(key, journey);   // only real routes are kept; straight-line fallbacks are not (computeRoute)
+  saveJourneyCache();
+  return journey;
 }
 
 // Points every `step` metres along a walked path (vertices kept), for elevation and water checks.
@@ -1252,18 +1288,23 @@ function resample(geom, step) {
   return out;
 }
 
-async function computeRoute(pts) {
+// isStale() tells the route panel has moved on (another route was asked for): then no more requests are made.
+async function computeRoute(pts, isStale = () => false) {
   const key = pts.map((p) => p.lat.toFixed(6) + "," + p.lng.toFixed(6)).join(";");
   if (routeCache.has(key)) return routeCache.get(key);
-  let routed = true, routeError = null, legs = [];
+  let routed = true, routeError = null, journeys = [];
   try {
-    for (let i = 0; i < pts.length - 1; i++) legs.push(await walkingLeg(pts[i], pts[i + 1]));
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (isStale()) return null;
+      journeys.push(await walkingJourney(pts[i], pts[i + 1]));
+    }
   } catch (err) {
     routed = false; routeError = err.message;
-    legs = pts.slice(1).map((b, i) => ({ geom: [pts[i], b], m: haversine(pts[i], b) }));   // straight-line fallback
+    journeys = pts.slice(1).map((b, i) => ({ geom: [pts[i], b], m: haversine(pts[i], b) }));   // straight-line fallback
   }
-  legs.forEach((l) => { l.samples = resample(l.geom, SAMPLE_M); });
-  const flat = legs.flatMap((l) => l.samples);
+  journeys.forEach((l) => { l.samples = resample(l.geom, SAMPLE_M); });
+  const flat = journeys.flatMap((l) => l.samples);
+  if (isStale()) return null;
   let elev = [], elevError = null;
   try {
     elev = await elevationsFor(flat);
@@ -1272,17 +1313,18 @@ async function computeRoute(pts) {
     elev = flat.map(() => 0);
   }
   let k = 0;
-  legs.forEach((l) => { l.elev = elev.slice(k, k + l.samples.length); k += l.samples.length; });
+  journeys.forEach((l) => { l.elev = elev.slice(k, k + l.samples.length); k += l.samples.length; });
+  if (isStale()) return null;
   const water = await waterNear(pts);
   const seen = new Map();
-  legs.forEach((l) => {
+  journeys.forEach((l) => {
     l.gain = 0; l.loss = 0;
     for (let j = 1; j < l.elev.length; j++) {
       const d = l.elev[j] - l.elev[j - 1];
       if (d > 0) l.gain += d; else l.loss -= d;
     }
-    const hits = water ? water.filter((f) => {
-      for (let j = 0; j < l.geom.length - 1; j++) if (legTouches(l.geom[j], l.geom[j + 1], f)) return true;
+    const hits = water ? water.features.filter((f) => {
+      for (let j = 0; j < l.geom.length - 1; j++) if (journeyTouches(l.geom[j], l.geom[j + 1], f)) return true;
       return false;
     }) : null;
     l.water = hits;
@@ -1291,9 +1333,9 @@ async function computeRoute(pts) {
   // Elevation along the whole walk (cumulative metres), and where each quest falls on it (stops[0] = the first quest).
   const profile = [], stops = [{ d: 0, title: pts[0].title }];
   let along = 0, prev = null;
-  legs.forEach((l, li) => {
+  journeys.forEach((l, li) => {
     l.samples.forEach((p, j) => {
-      if (li > 0 && j === 0) return;   // a leg starts where the previous one ended
+      if (li > 0 && j === 0) return;   // a journey starts where the previous one ended
       if (prev) along += haversine(prev, p);
       prev = p;
       profile.push({ d: along, e: l.elev[j] });
@@ -1302,12 +1344,12 @@ async function computeRoute(pts) {
   });
   const result = {
     routed, routeError, elevError, profile, stops,
-    geoms: legs.map((l) => l.geom),
-    length: legs.reduce((s, l) => s + l.m, 0),
-    gain: legs.reduce((s, l) => s + l.gain, 0), loss: legs.reduce((s, l) => s + l.loss, 0),
+    geoms: journeys.map((l) => l.geom),
+    length: journeys.reduce((s, l) => s + l.m, 0),
+    gain: journeys.reduce((s, l) => s + l.gain, 0), loss: journeys.reduce((s, l) => s + l.loss, 0),
     min: Math.min(...elev), max: Math.max(...elev),
-    waterCount: water ? seen.size : null, waterNames: [...seen.values()],
-    legs: legs.map((l) => ({ m: l.m, gain: l.gain, loss: l.loss, water: l.water ? l.water.length : null }))
+    waterCount: water ? seen.size : null, waterNames: [...seen.values()], waterCapped: !!(water && water.capped),
+    journeys: journeys.map((l) => ({ m: l.m, gain: l.gain, loss: l.loss, water: l.water ? l.water.length : null }))
   };
   routeCache.set(key, result);
   return result;
@@ -1385,7 +1427,13 @@ function drawRoutes(walked) {
 }
 
 // The route details for the storyline shown in the panel.
+// Edits come in bursts (every keystroke, every drag): the route is worked out once the burst is over.
+let routeTimer = null;
 function renderRoute() {
+  clearTimeout(routeTimer);
+  routeTimer = setTimeout(renderRouteNow, 600);
+}
+function renderRouteNow() {
   const token = ++routeToken;
   const shown = $("phoneStory").value;
   const storyOn = isStoryId(shown);
@@ -1401,19 +1449,19 @@ function renderRoute() {
     box.innerHTML = head + '<div class="muted">ROUTE: a storyline needs at least two quests with a spot.</div>';
     return;
   }
-  const legsLen = pts.slice(1).map((b, i) => haversine(pts[i], b));
-  const length = legsLen.reduce((s, m) => s + m, 0);
-  const table = (rows) => '<table><tr><th>LEG</th><th>LENGTH</th><th>ELEV +/-</th><th>WATER</th></tr>' +
+  const journeysLen = pts.slice(1).map((b, i) => haversine(pts[i], b));
+  const length = journeysLen.reduce((s, m) => s + m, 0);
+  const table = (rows) => '<table><tr><th>JOURNEY</th><th>LENGTH</th><th>ELEV +/-</th><th>WATER</th></tr>' +
     rows.map((r, i) => '<tr><td>' + esc(pts[i].title || "(untitled)") + ' &rarr; ' + esc(pts[i + 1].title || "(untitled)") + '</td>' +
       '<td>' + fmtM(r.m) + '</td><td>' + r.elev + '</td><td>' + r.water + '</td></tr>').join("") + "</table>";
-  box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' legs</div>' +
+  box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' journeys</div>' +
     '<div>Length ' + fmtM(length) + '</div><div class="muted">Loading elevation and water...</div>' +
-    table(legsLen.map((m) => ({ m, elev: "...", water: "..." })));
-  computeRoute(pts).then((r) => {
-    if (token !== routeToken) return;   // a newer route replaced this one
+    table(journeysLen.map((m) => ({ m, elev: "...", water: "..." })));
+  computeRoute(pts, () => token !== routeToken).then((r) => {
+    if (!r || token !== routeToken) return;   // a newer route replaced this one (or stopped early)
     storeJourneys(pts, r);
     drawRoutes(r.geoms);   // the walked path
-    box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' legs</div>' +
+    box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' journeys</div>' +
       (r.routed ? '<div class="muted">Walking path (OpenStreetMap foot routing)</div>'
         : '<div class="msg err">No walking path: straight lines. ' + esc(r.routeError) + '</div>') +
       '<div>Length ' + fmtM(r.length) + '</div>' +
@@ -1421,15 +1469,17 @@ function renderRoute() {
         : '<div>Elevation: +' + Math.round(r.gain) + ' m up, -' + Math.round(r.loss) + ' m down (lowest ' + Math.round(r.min) + ' m, highest ' + Math.round(r.max) + ' m)</div>') +
       '<div>Water crossed: ' + (r.waterCount === null ? "not checked (route too large)" :
         r.waterCount + (r.waterNames.length ? " (" + esc(r.waterNames.join(", ")) + ")" : "")) + '</div>' +
+      (r.waterCapped ? '<div class="msg err">Water: the map service returned its 1000-area limit; some water may be missing.</div>' : "") +
+      '<div class="muted">Elevation points requested today (UTC): ' + elevCountToday() + '</div>' +
       (r.elevError ? "" : profileSvg(r.profile, r.stops)) +
-      table(r.legs.map((l) => ({ m: l.m, elev: r.elevError ? "-" : "+" + Math.round(l.gain) + " / -" + Math.round(l.loss) + " m",
+      table(r.journeys.map((l) => ({ m: l.m, elev: r.elevError ? "-" : "+" + Math.round(l.gain) + " / -" + Math.round(l.loss) + " m",
         water: l.water === null ? "-" : l.water })));
     box.innerHTML += xpEstimateHtml(r);
   }).catch((err) => {
     if (token !== routeToken) return;
-    box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' legs</div>' +
+    box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' journeys</div>' +
       '<div>Length ' + fmtM(length) + '</div><div class="msg err">Elevation/water unavailable: ' + esc(err.message) + '</div>' +
-      table(legsLen.map((m) => ({ m, elev: "-", water: "-" })));
+      table(journeysLen.map((m) => ({ m, elev: "-", water: "-" })));
   });
 }
 
