@@ -595,6 +595,8 @@ function toEntry(q) {
 // ---- saving ----
 // Autosave in this browser's local storage (survives closing the browser). Plain codes are never stored: only hashes.
 const STORE_KEY = "pipquest-editor-v1";
+// the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories} (declared before any startup code reads it)
+let projectPacks = {};   // the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories}
 function projectData() {
   return { project: 1, title: projectName, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
     packs: projectPacks, pendingPackRenames, pendingPackRemovals,
@@ -1804,7 +1806,6 @@ function saveLocally(what) {
 
 // ---- packs in the project. The active pack is the one being edited: its quests and storylines are the ones in the
 // editor. The other packs wait in the project. Every quest records its pack; a storyline belongs to one pack. ----
-let projectPacks = {};   // the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories}
 let pendingPackRenames = [], pendingPackRemovals = [];   // made in the editor, applied on the phone at the next SYNC
 function packNamesAll() { return [...new Set([packName, ...Object.keys(projectPacks)])]; }
 // Makes {name} the active pack (an empty pack if the project has no pack of that name yet).
@@ -1918,11 +1919,16 @@ async function syncToPhone() {
   let added = 0, updated = 0, rejected = 0;
   try {
     // A deletion the phone already did is not a failure. Only a lost connection stops the sync.
-    const tolerant = (p) => p.catch((err) => { if (err.network) throw err; });
-    for (const id of pendingDeletes.storylines) await tolerant(phoneFetch("/api/delete-storyline?id=" + encodeURIComponent(id), { method: "POST" }));
-    for (const id of pendingDeletes.quests) await tolerant(phoneFetch("/api/delete-quest?id=" + encodeURIComponent(id), { method: "POST" }));
+    // A removal the phone already did (404) is fine. A refused one (403: not the author's quest) is reported, not hidden.
+    const refused = [];
+    const tolerant = (p, what) => p.catch((err) => {
+      if (err.network) throw err;
+      if (/refused the request \(403\)/.test(err.message)) refused.push(what);
+    });
+    for (const id of pendingDeletes.storylines) await tolerant(phoneFetch("/api/delete-storyline?id=" + encodeURIComponent(id), { method: "POST" }), "storyline " + (storyNames[id] || id));
+    for (const id of pendingDeletes.quests) await tolerant(phoneFetch("/api/delete-quest?id=" + encodeURIComponent(id), { method: "POST" }), "quest " + id);
     // No rename call: a pack sent under its new name moves its quests to it (the old name empties on the phone).
-    for (const name of pendingPackRemovals) await tolerant(phoneFetch("/api/remove-pack?pack=" + encodeURIComponent(name), { method: "POST" }));
+    for (const name of pendingPackRemovals) await tolerant(phoneFetch("/api/remove-pack?pack=" + encodeURIComponent(name), { method: "POST" }), "pack " + name);
     pendingDeletes = { quests: [], storylines: [] };
     pendingPackRemovals = [];
     for (const name of names) {
@@ -1937,6 +1943,7 @@ async function syncToPhone() {
     await refreshPackList();
     await fetchOverview();
     setStatus("Synced " + names.length + " pack(s) to the phone: added " + added + ", updated " + updated + ", rejected " + rejected + " (the phone could not read them)." + (journeyWarnings().missingOnPhone ? " Journeys still missing on the phone: " + journeyWarnings().missingOnPhone + "." : ""));
+    if (refused.length) setStatus("Not removed on the phone (only the author of a quest can remove it): " + refused.join(", ") + ".");
   } catch (err) {
     setStatus("Sync failed, the editor keeps its changes: " + err.message);
     pingPhone();
