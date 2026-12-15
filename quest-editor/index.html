@@ -258,6 +258,7 @@
 <div id="side">
   <div id="phone" class="bar" hidden>
     <div class="group" style="width:100%"><span id="phoneStatus">Phone: Not connected</span></div>
+    <div class="group" style="width:100%"><span id="journeyWarn" class="msg err" hidden></span></div>
     <div class="group appOnly" style="width:100%"><input id="appAddr" type="text" placeholder="192.168.1.20:8080" style="width:100%"></div>
     <div class="group" style="width:100%">
       <button id="appConnect" type="button">Connect</button>
@@ -555,6 +556,23 @@ function journeysMissing() {
   }).length;
 }
 
+// The journeys the author's storyline quests should have (not the first checkpoint), and the ones the phone lacks.
+// A quest counts as the author's when its author is the phone's callsign, or when it has no author yet.
+function journeyWarnings() {
+  const mine = (q) => { const a = String(q.author || "").trim(); return !a || a === phoneCallsign; };
+  const want = quests.filter((q) => isStoryId(q.chainId) && spotted(q) && mine(q))
+    .filter((q) => storylineQuests(q.chainId).filter(spotted).indexOf(q) > 0);
+  const onPhone = new Map(overview.map((o) => [o.id, o]));   // missing fields: the phone is too old to say
+  const same = (a, b) => a.distanceM === b.distanceM && a.climbM === b.climbM && a.waterCrossings === b.waterCrossings;
+  const measured = want.filter((q) => journeyFor(q));
+  return {
+    unmeasured: want.filter((q) => !q.journey).length,
+    outdated: want.filter((q) => q.journey && !journeyFor(q)).length,   // a checkpoint moved since the walk was measured
+    missingOnPhone: measured.filter((q) => onPhone.get(q.id)?.hasJourney === false).length,
+    differsOnPhone: measured.filter((q) => { const p = onPhone.get(q.id)?.journey; return !!p && !same(p, journeyFor(q)); }).length
+  };
+}
+
 function toEntry(q) {
   const e = {
     id: q.id, title: q.title.trim(), description: q.description.trim(), author: q.author.trim() || "PipQuest",
@@ -578,7 +596,8 @@ const STORE_KEY = "pipquest-editor-v1";
 function projectData() {
   return { project: 1, title: projectName, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
     packs: projectPacks, pendingPackRenames, pendingPackRemovals,
-    quests: quests.map(({ code, ...q }) => q) };   // code omitted on purpose
+    quests: quests.map(({ code, ...q }) => q),   // code omitted on purpose
+    elevations: Object.fromEntries(elevCache) };   // elevation of each spot looked up so far: the project keeps them
 }
 function autosave() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(projectData())); } catch (e) { /* storage full or disabled */ }
@@ -587,6 +606,11 @@ function autosave() {
 // Restores a saved project (autosave or a project file): every pack in it. The active pack (d.name) becomes the one
 // being edited; quests keep the pack they record. Files saved before packs were recorded put all quests in the active pack.
 function applyProjectData(d) {
+  // elevations saved with the project are kept, so a cleared browser does not look them up again
+  if (d.elevations && typeof d.elevations === "object") {
+    Object.entries(d.elevations).forEach(([k, v]) => { if (!elevCache.has(k) && typeof v === "number") elevCache.set(k, v); });
+    saveElevCache();
+  }
   const all = d.quests.map((q) => ({ ...blankQuest(), pack: d.name || "", ...q, code: "" }));
   const active = d.name || (all[0] ? all[0].pack : "") || "";
   const groups = {};
@@ -723,6 +747,7 @@ let overview = [];
 async function fetchOverview() {
   try { overview = await (await phoneFetch("/api/overview")).json(); } catch (err) { overview = []; }
   renderMarkers();
+  updateSyncInfo();
 }
 const isSharedGroup = (g) => String(g || "").toUpperCase().startsWith("SHARED");
 function renderMarkers() {
@@ -949,6 +974,7 @@ function refreshProblems() {
 
 function select(i) {
   document.body.classList.remove("formHidden");   // choosing or creating a quest shows the form (not saved: hidden again on load)
+  map.invalidateSize();   // the form takes the map's room (map is 150 px high): re-read its size before panning
   $("toggleForm").textContent = "Hide editor";
   selected = i;
   focusStory = null;   // the storyline panel and list follow the quest again
@@ -1729,6 +1755,15 @@ function updateSyncInfo() {
   btn.classList.toggle("in-sync", same);
   btn.classList.toggle("not-synced", !same);
   btn.title = same ? "The editor and the phone match." : "The editor and the phone differ: press Sync to send your changes.";
+  const w = journeyWarnings(), lines = [];
+  if (w.unmeasured) lines.push(w.unmeasured + " journey(s) not measured yet: open the route panel.");
+  if (w.outdated) lines.push(w.outdated + " journey(s) outdated: a checkpoint moved. Open the route panel to measure them again.");
+  if (w.missingOnPhone) lines.push(w.missingOnPhone + " of your quests have no journey on the phone: press SYNC.");
+  if (w.differsOnPhone) lines.push(w.differsOnPhone + " journey(s) on the phone are out of date: press SYNC.");
+  const warn = $("journeyWarn");
+  warn.textContent = phoneState === "CONNECTED" ? lines.join(" ") : "";
+  warn.hidden = phoneState !== "CONNECTED" || !lines.length;
+  if (w.missingOnPhone) btn.title += " Journeys are missing on the phone.";
   $("projName").textContent = projectName || "untitled";
 }
 $("projName").onclick = async () => {
@@ -1878,7 +1913,7 @@ async function syncToPhone() {
     autosave();
     await refreshPackList();
     await fetchOverview();
-    setStatus("Synced " + names.length + " pack(s) to the phone: added " + added + ", updated " + updated + ", rejected " + rejected + " (the phone could not read them).");
+    setStatus("Synced " + names.length + " pack(s) to the phone: added " + added + ", updated " + updated + ", rejected " + rejected + " (the phone could not read them)." + (journeyWarnings().missingOnPhone ? " Journeys still missing on the phone: " + journeyWarnings().missingOnPhone + "." : ""));
   } catch (err) {
     setStatus("Sync failed, the editor keeps its changes: " + err.message);
     pingPhone();
@@ -1936,9 +1971,11 @@ $("f_newsto").onclick = async () => {
   if (!name || !name.trim()) return;
   const id = newStorylineId();
   storyNames[id] = name.trim().slice(0, 40);
-  focusStory = id;
-  refreshAll();
-  setStatus("Storyline \"" + storyNames[id] + "\" started (no quests yet). Press Load to add the selected quest to it.");
+  const start = blankQuest();   // the first checkpoint, loaded in the form so you edit the new storyline and not the old selection
+  start.chainId = id; start.chainIndex = 1;
+  quests.push(start);
+  select(quests.length - 1);
+  setStatus("Storyline \"" + storyNames[id] + "\" started with its start quest. Edit it in the form; Load adds the selected quest to it.");
 };
 $("f_savesto").onclick = () => {
   const id = $("phoneStory").value;

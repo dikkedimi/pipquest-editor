@@ -12,3 +12,4 @@ laptop app (macOS, Linux) that runs it. Version 0.9.0.
 - `docs/` — drafts of pack format extensions (factions, signatures).
 
 The phone app (PipDroid) lives in its own repository.
+- The phone panel warns when your quests have no journey on the phone (needs a phone build that reports `hasJourney`); press SYNC to send them.
