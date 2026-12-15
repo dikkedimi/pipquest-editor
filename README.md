@@ -1,15 +1,46 @@
-# PipQuest Editor
+# PipQuest Editor Version 0.9.0
 
-Desktop editor for quest packs (projects with several packs, storylines and quests), plus the stand-alone
-laptop app (macOS, Linux) that runs it. Version 0.9.0.
+## Description
+Web Based Editor for quest packs PipDroid MKII
+[https://github.com/dikkedimi/pipdroid/](https://github.com/dikkedimi/pipdroid/)
 
-- `quest-editor/` — the editor page (one HTML file). Opens in a browser; with the laptop app it also talks to
+
+## repo contents:
+-  `quest-editor/` — the editor page (one HTML file). Opens in a browser; with the laptop app it also talks to
   the phone's sync service (phone app: Notes > Extras > PIPQUEST EDITOR SYNC).
-- Storyline routes: the route panel measures each journey (distance, climb, water crossed) into a storyline checkpoint, so the phone can
-  give XP for it. Measuring needs the free elevation service, which has a daily limit; see the route panel for its status.
-- `quest-editor-app/` — the Electron app. `npm install`, then `npm start`; `npm run smoke` checks the page;
-  `npm run dist:mac` builds the macOS app and `npm run dist:linux` the Linux app.
-- `docs/` — drafts of pack format extensions (factions, signatures).
+- `quest-editor-app/` is an Electron app. 
 
-The phone app (PipDroid) lives in its own repository.
+  
+## Functionality
+- Create quests in the real world, with different completion gate options.
+	- Create stand-alone quests
+	- create storylines consisting of multiple quests
+- Create projects consisting of packs, which contain storylines and quests.
+
+### Storyline routes:
+the route panel measures each journey (distance, climb, water crossed) into a storyline with checkpoints, so the phone can give XP for the journey in between checkpoints.
+Measuring route info needs the free elevation service, which has a daily limit;
+
+### Features coming in the future (1.0):
+- Factions
+- Questpack signatures to prevent editing by 3rd parties.
+
+See `docs/` — drafts of pack format extensions (factions, signatures).
+
+## bugs 
+- There was a bug that synced empty journeys to the phone when the daily API limit for elevation had been reached. The editor now saves data it fetched and checks whether a pack on the phone has any contents.
+should now be fixed.
 - The phone panel warns when your quests have no journey on the phone (needs a phone build that reports `hasJourney`); press SYNC to send them.
+
+## Usage
+### on an older mac (Monterey)
+I use this because it’s my hobby laptop :P
+
+`npm install`,
+then `npm start`;
+`npm run smoke` checks the page;
+`npm run dist:mac` builds the macOS app
+and `npm run dist:linux` the Linux app.
+
+### Other OSes
+Main focus will be linux. Since it’s an electron web app it should be easy enough to build by yourself. 

@@ -17,6 +17,8 @@
   body.theme-mono { --tile-filter: grayscale(1) brightness(0.5) contrast(1.2); --fg: #e6e6e6; --fg-mid: #a8a8a8; --fg-dim: #3a3a3a; --bg: #0d0d0d; --glow: 230, 230, 230; --fg-soft: #6e6e6e;
     --ok-bg: #3a3a3a; --warn-bg: #5a4a20; --warn: #ffd27a; }
   /* optional fields are dimmer; the required ones keep the full brightness */
+  .missing { outline: 2px solid #c62828; outline-offset: 1px; }   /* a required field that is missing or wrong */
+  body.pipboy .missing { outline-color: #ff4d4d; }
   body.pipboy #form input, body.pipboy #form select, body.pipboy #form textarea { border-color: var(--fg-soft); color: var(--fg-soft); }
   body.pipboy #formBar #f_title, body.pipboy #form #f_lat, body.pipboy #form #f_lng, body.pipboy #form #f_diff,
   body.pipboy #form #f_terr, body.pipboy #form #f_code, body.pipboy #form #f_gate_geo, body.pipboy #form #f_gate_code { border-color: var(--fg); color: var(--fg); }
@@ -301,8 +303,8 @@
     <div id="mapBar"><span class="muted">MAP</span>
       <select id="mapView" title="What the map shows">
         <option value="project">Project contents</option>
-        <option value="pack">Pack contents</option>
-        <option value="all" selected>Pack storylines</option>
+        <option value="pack" selected>Pack contents</option>
+        <option value="all">Pack storylines</option>
         <option value="loose">Pack quests</option>
         <option value="story">This storyline</option>
         <option value="quest">Selected quest</option>
@@ -722,7 +724,7 @@ function renderList() {
 // ---- markers ----
 // The map view: "all" = every storyline's quests and routes, "story" = the storyline shown in the panel (default),
 // "quest" = only the selected quest.
-let mapView = "all";
+let mapView = "pack";   // the default: the pack's quests
 const spotted = (q) => Number.isFinite(q.lat) && Number.isFinite(q.lng);
 // [quest, index] pairs in the map view.
 // [quest, index, pack] in the map view. The project view shows every pack; a quest of another pack switches to it.
@@ -810,6 +812,7 @@ function renderForm() {
   const dates = windowDatesOf(q.win || {});
   const probs = problems(q);
   $("form").innerHTML = `
+    <div class="msg ${probs.length ? "err" : "ok"}">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
     <div class="fcol">
       <div class="descHead"><label for="f_desc">Description</label>
         <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
@@ -831,7 +834,6 @@ function renderForm() {
 
       ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
 
-      <div class="msg ${probs.length ? "err" : "ok"}">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
       <p><button id="f_delete" type="button">Delete quest</button></p>
     </div>
     <div class="fcol">
@@ -961,7 +963,25 @@ function openEditor() {
   $("form").scrollTop = 0;
   $("f_title").focus();
 }
+// The required fields that are missing or wrong (the same rules as problems()): outlined in the form.
+function missingFields(q) {
+  const f = [];
+  if (!q.title.trim()) f.push("f_title");
+  if (!(q.lat >= -90 && q.lat <= 90 && q.lng >= -180 && q.lng <= 180)) f.push("f_lat", "f_lng");
+  if (!(q.difficulty >= 1 && q.difficulty <= 5)) f.push("f_diff");
+  if (!(q.terrain >= 1 && q.terrain <= 5)) f.push("f_terr");
+  const gate = gateOf(q);
+  if (gate.code && !HASH_RE.test(q.secretHash)) f.push("f_code");
+  if (!gate.geo && !gate.code) f.push("f_gate_geo", "f_gate_code");
+  return f;
+}
+function markMissing(q) {
+  document.querySelectorAll(".missing").forEach((el) => el.classList.remove("missing"));
+  if (!q) return;
+  missingFields(q).forEach((id) => { const el = $(id); if (el) el.classList.add("missing"); });
+}
 function refreshProblems() {
+  if (selected !== null) markMissing(quests[selected]);
   renderList();
   renderMarkers();
   autosave();
@@ -973,6 +993,9 @@ function refreshProblems() {
 }
 
 function select(i) {
+  // editing one quest: the map shows it (the selected-quest view)
+  mapView = "quest";
+  $("mapView").value = "quest";
   document.body.classList.remove("formHidden");   // choosing or creating a quest shows the form (not saved: hidden again on load)
   map.invalidateSize();   // the form takes the map's room (map is 150 px high): re-read its size before panning
   $("toggleForm").textContent = "Hide editor";
@@ -982,7 +1005,7 @@ function select(i) {
   if (quests[i]) map.panTo([quests[i].lat, quests[i].lng]);
 }
 
-function refreshAll() { refreshStories(); renderPackList(); renderList(); renderMarkers(); renderForm(); renderRoute(); autosave(); }
+function refreshAll() { refreshStories(); renderPackList(); renderList(); renderMarkers(); renderForm(); markMissing(quests[selected]); renderRoute(); autosave(); }
 
 // Clicking the map places the selected quest.
 // A double-click on the map places the selected quest (a single click does nothing, so it can't move a quest by accident).
