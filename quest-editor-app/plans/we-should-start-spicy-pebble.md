@@ -4,7 +4,7 @@
 Two related features for the quest editor (`quest-editor/index.html`, shipped in the Electron app) and the phone app
 (the phone app repository):
 
-1. **Faction Only** (formerly "Guild", renamed everywhere because "faction" is the lore term and the phone's
+1. **Faction Only** (the lore term; the phone's
    `docs/game-model.md` already uses it). A pack, storyline or quest can be flagged faction-only, tied to the
    author's faction. Such content propagates over the LAN to every player but is only shown to members of the same
    faction, grouped as "Faction Quests" in the Quests note.
@@ -16,7 +16,7 @@ Decisions made with the user:
 - The author's faction is **read from the phone via `/api/me`** (the phone owns it). The editor caches it in the
   project; the Faction Only checkboxes stay disabled until a faction is known.
 - Signing is **per-author ECDSA P-256 keypair, tamper-evident**. It cannot stop copying, only detect edits.
-- Rename: no "guild" exists in code today; only wording in the phone docs (`game-model.md` feedback note) changes.
+- Rename: no "faction" exists in code today; only wording in the phone docs (`game-model.md` feedback note) changes.
 
 ## Wire format (define first; both repos depend on it)
 Pack version stays 1; all new keys are optional (documented readers ignore unknown keys).
@@ -46,7 +46,7 @@ Pack version stays 1; all new keys are optional (documented readers ignore unkno
      `meta.verified`. Editing is allowed only when the fingerprint matches the local key; otherwise the pack opens
      read-only with a "Fork under my key" action (copies, drops signature, re-signs on export).
    - Any edit invalidates the old signature; export re-signs only for own-key packs.
-5. **Rename sweep**: grep for guild/Guild in this repo (none today) and in the phone docs.
+5. **Rename sweep**: grep for faction/Faction in this repo (none today) and in the phone docs.
 
 ## Phone app (separate follow-up)
 - `AppSettings`: faction setting; `QuestWebServer` `/api/me` returns `{callsign, pid, faction}` (`:206`).
