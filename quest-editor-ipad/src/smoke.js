@@ -6,7 +6,7 @@
   window.addEventListener("load", () => setTimeout(async () => {
     const out = { bridge: !!window.pdApp, saveFile: !!(window.pdApp && window.pdApp.saveFile), leaflet: typeof window.L === "object" };
     await new Promise((r) => setTimeout(r, 2000));   // a saved address reconnects on its own at launch
-    if (document.getElementById("phoneStatus").textContent !== "Phone: Connected") {
+    if (document.getElementById("phoneStatus").textContent !== "Connected") {
       document.getElementById("appAddr").value = phone;
       document.getElementById("appConnect").click();
       await new Promise((r) => setTimeout(r, 3000));

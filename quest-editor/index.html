@@ -136,6 +136,11 @@
   #phoneTop .phoneLabel { font-weight: 600; font-size: 13px; }
   #phoneTop #appAddr { flex: 1; min-width: 0; width: 100px; box-sizing: border-box; font-size: 13px; }
   body.pipboy #phoneTop { border-color: var(--fg); }
+  /* the box's name sits in its top border, so it takes no room */
+  #phoneTop { position: absolute; }
+  #termTitle { position: absolute; top: -7px; right: 8px; padding: 0 4px; background: #fff; font-size: 10px; line-height: 12px;
+    letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; pointer-events: none; }
+  body.pipboy #termTitle { background: var(--bg); color: var(--fg); }
   #syncBtn.in-sync, body #syncBtn.in-sync { background: #2e7d32; color: #fff; border: 1px solid #2e7d32; }
   #syncBtn.not-synced, body #syncBtn.not-synced { background: #ef6c00; color: #fff; border: 1px solid #ef6c00; }
   body.pipboy #syncBtn.in-sync { background: var(--ok-bg); color: var(--fg); border: 1px solid var(--fg); }
@@ -286,6 +291,7 @@
 <div id="topbar">
     <a id="coffee" href="https://buymeacoffee.com/grootger" target="_blank" rel="noopener">Buy me a coffee</a>
     <div id="phoneTop" hidden>
+      <span id="termTitle">RutCo Industries (TM) Termlink</span>
       <div class="group phoneRow"><span class="phoneLabel">Phone:</span><input id="appAddr" class="appOnly" type="text" placeholder="192.168.1.20:8080"><span id="phoneStatus">Not connected</span></div>
       <div class="group"><span id="journeyWarn" class="msg err" hidden></span></div>
       <div class="group connRow">

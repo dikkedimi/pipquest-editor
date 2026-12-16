@@ -100,7 +100,7 @@ function runSmokeTest(win) {
       gateHidden: document.getElementById("gate").hidden === true,
       leaflet: typeof window.L === "object",
       list: !!document.getElementById("list"),
-      notConnected: document.getElementById("phoneStatus").textContent === "Phone: Not connected"
+      notConnected: document.getElementById("phoneStatus").textContent === "Not connected"
     })`);
     const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
     if (!checks.notConnected) failed.push("chip reads " + await win.webContents.executeJavaScript(`document.getElementById("phoneStatus").textContent`));
@@ -111,7 +111,7 @@ function runSmokeTest(win) {
       await win.webContents.executeJavaScript(`document.getElementById("appAddr").value = ${JSON.stringify(phone)}; document.getElementById("appConnect").click();`);
       await new Promise((r) => setTimeout(r, 2000));
       const chip = await win.webContents.executeJavaScript(`document.getElementById("phoneStatus").textContent`);
-      if (chip !== "Phone: Connected") failed.push("phone chip is " + chip);
+      if (chip !== "Connected") failed.push("phone chip is " + chip);
       else console.log("PHONE OK: connected to " + phone);
       // Connect/Disconnect, pack rename, the storyline panel (local rename, None, local delete) and SYNC, through the buttons.
       const check = await win.webContents.executeJavaScript(`(async () => {
@@ -148,7 +148,7 @@ function runSmokeTest(win) {
         out.syncedGreen = document.getElementById("syncBtn").classList.contains("in-sync");
         return out;
       })()`);
-      const want = { connectWhileOn: "Disconnect|true", afterDisconnect: "Phone: Not connected|Connect|false", afterReconnect: "Phone: Connected",
+      const want = { connectWhileOn: "Disconnect|true", afterDisconnect: "Not connected|Connect|false", afterReconnect: "Connected",
         renamed: "New name", none: true, pendingStory: true, questGone: true, pendingAfterSync: 0, syncedGreen: true };
       const bad = Object.keys(want).filter((k) => check[k] !== want[k]);
       if (!/renamed in the editor/.test(check.packMsg)) bad.push("packMsg");
