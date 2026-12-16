@@ -463,7 +463,7 @@ function newId() {
 
 function blankQuest() {
   return {
-    id: newId(), title: "", description: "", author: authorNow(), authorId: authorIdNow(), pack: packName, difficulty: 1, terrain: 1,
+    id: newId(), title: "", description: "", researchNotes: "", author: authorNow(), authorId: authorIdNow(), pack: packName, difficulty: 1, terrain: 1,
     lat: 53.2194, lng: 6.5665, secretHash: "", code: "", gate: { geo: true, code: true },
     chainId: "", chainIndex: "", moon: null, fixAccuracy: "",
     win: { dates: "", time: null, weekdays: [], sun: null, season: null }
@@ -663,6 +663,7 @@ function toEntry(q) {
   const e = {
     id: q.id, title: q.title.trim(), description: q.description.trim(), author: q.author.trim(),
     ...(q.authorId ? { authorId: q.authorId } : {}),
+    ...(q.researchNotes ? { researchNotes: q.researchNotes } : {}),
     lat: Number(q.lat), lng: Number(q.lng), difficulty: Number(q.difficulty), terrain: Number(q.terrain),
     secretHash: q.secretHash
   };
@@ -843,6 +844,15 @@ function shownQuests() {
   }
   return selected === null ? [] : [[quests[selected], selected, packName]];   // selected quest
 }
+// Frames the map on what the map view shows: one quest close up, a route or an area in full.
+// Runs when the selection or the view changes (not on every edit), so manual panning is kept until then.
+function frameView() {
+  map.invalidateSize();   // re-read the size first: the form and the route panel change it
+  const pts = shownQuests().filter(([q]) => spotted(q)).map(([q]) => [q.lat, q.lng]);
+  if (!pts.length) return;
+  if (pts.length === 1) map.setView(pts[0], 17);
+  else map.fitBounds(pts, { padding: [40, 40], maxZoom: 17 });
+}
 // Marker colours: the theme on the phone look; the plain greens on the light page.
 function markerColor(selectedMarker, stroke) {
   if (!document.body.classList.contains("pipboy")) return stroke ? (selectedMarker ? "#1b5e20" : "#2e7d32") : "#66bb6a";
@@ -926,6 +936,8 @@ function renderForm() {
         <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
           <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="${esc(q.lng)}"></div></div>
       <textarea id="f_desc" rows="10">${esc(q.description)}</textarea>
+      <label for="f_research">Quest Research Notes (Markdown)</label>
+      <textarea id="f_research" rows="6" placeholder="Sources, hints and clues. Markdown.">${esc(q.researchNotes || "")}</textarea>
       ${field("Author", "f_author", q.author)}
       ${field("Difficulty (1-5)", "f_diff", q.difficulty, "number", 'step="0.5" min="1" max="5"')}
       ${field("Terrain (1-5)", "f_terr", q.terrain, "number", 'step="0.5" min="1" max="5"')}
@@ -1000,7 +1012,7 @@ function bindForm() {
     const el = $(id);
     if (el) el.oninput = () => { q()[key] = conv(el.value); renderMarkers(); renderList(); refreshProblems(); };
   };
-  bind("f_title", "title"); bind("f_desc", "description"); bind("f_author", "author");
+  bind("f_title", "title"); bind("f_desc", "description"); bind("f_author", "author"); bind("f_research", "researchNotes");
   bind("f_diff", "difficulty", Number); bind("f_terr", "terrain", Number);
   bind("f_lat", "lat", Number); bind("f_lng", "lng", Number);
   bind("f_acc", "fixAccuracy");
@@ -1126,7 +1138,7 @@ function select(i) {
   selected = i;
   focusStory = null;   // the storyline panel and list follow the quest again
   refreshAll();
-  if (quests[i]) map.panTo([quests[i].lat, quests[i].lng]);
+  frameView();
 }
 
 function refreshAll() { refreshStories(); renderPackList(); renderList(); renderMarkers(); renderForm(); markMissing(quests[selected]); renderRoute(); autosave(); }
@@ -1173,6 +1185,7 @@ function packFromPackObject(pack, label) {
   (pack.storylines || []).forEach((st) => { if (st && isStoryId(st.id)) names[st.id] = st.name || st.id; });
   const qs = pack.quests.map((p) => ({
     id: p.id || "", title: p.title || "", description: p.description || "", author: p.author || "", authorId: p.authorId || "",
+    researchNotes: typeof p.researchNotes === "string" ? p.researchNotes : "",
     difficulty: p.difficulty ?? 1.5, terrain: p.terrain ?? 1.5, lat: p.lat, lng: p.lng,
     secretHash: p.secretHash || "", code: "",   // the plain code is not in a pack: re-type it to change the hash
     gate: gateOf({ gate: p.gate }), pack: name,
@@ -1194,9 +1207,7 @@ function installPack(name, qs, names, notes = null) {
   savedStories = Object.fromEntries(storyIdsIn(quests).map((id) => [id, storySnapshot(id)]));
   quests.forEach((q) => { q.savedAt = questSnapshot(q); });   // loaded quests are saved as they are
   refreshAll();
-  // Show where the quests are: fit the map to them (they may be far from the default view).
-  const spots = quests.filter((q) => Number.isFinite(q.lat) && Number.isFinite(q.lng)).map((q) => [q.lat, q.lng]);
-  if (spots.length) map.fitBounds(spots, { padding: [40, 40], maxZoom: 17 });
+  frameView();   // show where the quests are (they may be far from the default view)
 }
 function loadPackObject(pack, label) {
   const loaded = packFromPackObject(pack, label);
@@ -1663,7 +1674,7 @@ function renderRouteNow() {
 }
 
 $("mapStyle").onchange = () => setMapStyle($("mapStyle").value);
-$("mapView").onchange = () => { mapView = $("mapView").value; renderMarkers(); renderRoute(); };
+$("mapView").onchange = () => { mapView = $("mapView").value; renderMarkers(); renderRoute(); frameView(); };
 
 window.addEventListener("resize", () => map.invalidateSize());
 
@@ -2081,6 +2092,7 @@ async function syncToPhone() {
       switchPack(name);   // the pack being sent is the active one
       const pack = buildPack();
       delete pack.notes;   // development notes stay in unpublished packs: never sent to the phone or gossiped
+      pack.quests.forEach((q) => { delete q.researchNotes; });   // research notes stay with the author's files
       pack.name = collectionName();
       const res = await phoneUpsert(pack);
       added += res.added; updated += res.updated; rejected += res.invalid;
@@ -2115,7 +2127,7 @@ function looseSnapshot() {
 function storySnapshot(id) {
   try { return JSON.stringify({ name: storyNames[id] || id, quests: storylineQuests(id).map(toEntry) }); } catch (e) { return null; }
 }   // null = follow the selected quest
-$("phoneStory").onchange = () => { focusStory = $("phoneStory").value; refreshAll(); };
+$("phoneStory").onchange = () => { focusStory = $("phoneStory").value; refreshAll(); frameView(); };
 function refreshStories() {
   const sel = $("phoneStory");
   const ids = new Set(Object.keys(storyNames).filter(isStoryId));
