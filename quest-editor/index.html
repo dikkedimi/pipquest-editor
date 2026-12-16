@@ -745,6 +745,7 @@ function applyProjectData(d) {
   });
   packName = active;
   packNotes = Array.isArray(d.notes) ? d.notes : null;
+  resetJourneyBaseline();
   packMeta = d.meta && typeof d.meta === "object" ? { ...defaultMeta(), ...d.meta } : defaultMeta();
   // Files saved before the project had its own name: the project takes the name of its active pack.
   projectName = typeof d.title === "string" ? d.title : active;
@@ -1233,6 +1234,7 @@ function packFromPackObject(pack, label) {
 function installPack(name, qs, names, notes = null, meta = null) {
   if (name === packName) { quests = qs; storyNames = names; packNotes = notes; packMeta = meta || defaultMeta(); selected = quests.length ? 0 : null; }
   else { projectPacks[name] = { quests: qs, storyNames: names, synced: null, saved: null, savedStories: {}, notes, meta }; switchPack(name); }
+  resetJourneyBaseline();
   if (packMeta.sig) packMeta.signedContent = packSnapshot();   // a signed file is taken as signed (its signature is not checked here yet)
   syncedSnapshot = packSnapshot();
   savedPack = looseSnapshot();
@@ -1662,30 +1664,55 @@ function renderRoute() {
   clearTimeout(routeTimer);
   routeTimer = setTimeout(renderRouteNow, 600);
 }
-// Journeys of every storyline are measured by themselves, not only the one the route panel shows: a walk whose
-// journey is missing or stale is worked out (from the cache when the route is known) once the edits settle.
-// One storyline at a time. var: refreshAll can run before this part of the script has run.
-var measureTimer = null, measuring = false;
+// Journeys are measured only after the editor changes a storyline (not when a pack is loaded or switched): each
+// storyline's content is remembered as it was loaded, and only a storyline whose content differs is measured.
+// The route is worked out from the cache when it is known. One storyline at a time. var: refreshAll can run before
+// this part of the script has run.
+var measureTimer = null, measuring = false, measureText = "", journeyBaseline = {};
+function storySig(id) {
+  return storylineQuests(id).map((q) => q.id + "@" + (spotted(q) ? q.lat.toFixed(6) + "," + q.lng.toFixed(6) : "-")).join(";");
+}
+// Remembers every storyline as it is now: nothing is measured until it changes.
+function resetJourneyBaseline() {
+  journeyBaseline = {};
+  [...new Set(quests.map((q) => q.chainId).filter(isStoryId))].forEach((id) => { journeyBaseline[id] = storySig(id); });
+}
+function setMeasureText(t) {
+  measureText = t;
+  const el = $("measureNote");
+  if (el) el.textContent = t;
+}
 function scheduleMeasure() {
   clearTimeout(measureTimer);
   measureTimer = setTimeout(measureAllJourneys, 1500);
 }
 async function measureAllJourneys() {
   if (measuring) { scheduleMeasure(); return; }
+  const todo = [...new Set(quests.map((q) => q.chainId).filter(isStoryId))].filter((id) => journeyBaseline[id] !== storySig(id));
+  if (!todo.length) return;
   measuring = true;
+  let done = 0;
   try {
-    for (const id of [...new Set(quests.map((q) => q.chainId).filter(isStoryId))]) {
+    for (const id of todo) {
+      const sig = storySig(id);   // if the storyline changes while it is measured, it is measured again later
       const seq = storylineQuests(id).filter(spotted);
-      if (seq.length < 2 || seq.slice(1).every((q) => journeyFor(q))) continue;
-      const r = await computeRoute(seq, () => false);
-      if (r) storeJourneys(seq, r);   // also saves and refreshes the journey warning
+      if (seq.length >= 2 && !seq.slice(1).every((q) => journeyFor(q))) {
+        setMeasureText("Measuring journeys: " + (storyNames[id] || id) + " (" + (done + 1) + " of " + todo.length + ")...");
+        const r = await computeRoute(seq, () => false);
+        if (r) storeJourneys(seq, r);   // also saves and refreshes the journey warning
+      }
+      journeyBaseline[id] = sig;
+      done++;
     }
+    setMeasureText("Journeys up to date" + (done ? " (" + done + " storyline" + (done === 1 ? "" : "s") + " measured)." : "."));
   } catch (err) {
-    setStatus("Journeys could not be measured: " + err.message);
+    setMeasureText("Journeys not measured: " + err.message);
   } finally {
     measuring = false;
   }
+  renderRoute();   // the route panel shows the new journeys
 }
+
 function renderRouteNow() {
   const token = ++routeToken;
   const shown = $("phoneStory").value;
@@ -1724,6 +1751,7 @@ function renderRouteNow() {
         r.waterCount + (r.waterNames.length ? " (" + esc(r.waterNames.join(", ")) + ")" : "")) + '</div>' +
       (r.waterCapped ? '<div class="msg err">Water: the map service returned its 1000-area limit; some water may be missing.</div>' : "") +
       '<div class="muted">Elevation points requested today (UTC): ' + elevCountToday() + '</div>' +
+      '<div id="measureNote" class="muted">' + esc(measureText) + '</div>' +
       (r.elevError ? "" : profileSvg(r.profile, r.stops)) +
       table(r.journeys.map((l) => ({ m: l.m, elev: r.elevError ? "-" : "+" + Math.round(l.gain) + " / -" + Math.round(l.loss) + " m",
         water: l.water === null ? "-" : l.water })));
@@ -2016,6 +2044,7 @@ function activatePack(name) {
   const p = projectPacks[name] || { quests: [], storyNames: {}, synced: null, saved: null, savedStories: {}, notes: null, meta: null };
   delete projectPacks[name];
   packName = name; quests = p.quests; storyNames = p.storyNames; packNotes = p.notes ?? null; packMeta = p.meta ?? defaultMeta();
+  resetJourneyBaseline();
   syncedSnapshot = p.synced; savedPack = p.saved; savedStories = p.savedStories;
   selected = quests.length ? 0 : null; focusStory = null;
 }
@@ -2433,6 +2462,7 @@ renderPackList();
 renderList();
 renderForm();
 renderMarkers();
+resetJourneyBaseline();   // the project as it was restored: nothing to measure yet
 renderRoute();
 phoneStart();
 </script>
