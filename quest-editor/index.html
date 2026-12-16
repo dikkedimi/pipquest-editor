@@ -60,6 +60,11 @@
   body.pipboy #phoneSave.is-saved, body.pipboy #f_savesto.is-saved, body.pipboy #f_savequest.is-saved { background: #0a5c2a; color: #1aff80; border: 1px solid #1aff80; }
   body.mapHidden #map, body.mapHidden #search, body.mapHidden #mapView, body.mapHidden #mapBar .muted { display: none; }
   #map { width: 100%; height: 150px; border-bottom: 1px solid #ccc; flex: none; }
+  /* drag to resize the map (the form takes the rest); its height is kept in this browser */
+  #mapSplitter { height: 6px; flex: none; cursor: row-resize; background: #ddd; }
+  #mapSplitter:hover, #mapSplitter.dragging { background: var(--fg); }
+  body.pipboy #mapSplitter { background: var(--fg-dim); }
+  body.formHidden #mapSplitter, body.mapHidden #mapSplitter { display: none; }
   #mapBar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid #ccc; }
   #mapBar #search { flex: 0 1 320px; min-width: 120px; padding: 0; border-bottom: 0; }
   #mapBar #search input { padding: 3px; }
@@ -206,6 +211,10 @@
   body.pipboy #topbar #pbTitle { display: block; align-self: stretch; padding: 4px 14px 4px 0; border-bottom: 0; border-right: 2px solid var(--fg); font-size: 17px; letter-spacing: 2px; white-space: nowrap;
     color: var(--fg); text-shadow: 0 0 8px rgba(var(--glow), 0.8); }
   body.pipboy #pbTitle[hidden] { display: none; }
+  /* the counts sit under the title: quests and storylines of the pack being edited */
+  #titleBlock { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #pbCounts { font-size: 11px; letter-spacing: .5px; text-align: center; white-space: nowrap; }
+  body.pipboy #pbCounts { color: var(--fg-mid); }
   body.pipboy #pbTitle .pbVersion { display: block; font-size: 11px; letter-spacing: 1px; opacity: .7; }
   /* scanlines: behind each panel's content (background-attachment: local), so they never cover the scroll bars */
   body.pipboy #topbar, body.pipboy #side, body.pipboy #form, body.pipboy #list, body.pipboy #routeInfo, body.pipboy #search {
@@ -242,6 +251,7 @@
   /* the pack block is compact: no padding between its Import/Export row and its status line */
   #side .packHead, #side .group:has(> #packState) { padding: 0; }
   #side #packState { font-size: 11px; line-height: 1.2; }
+  #storyCurrent { font-size: 11px; line-height: 1.2; }   /* storyline info: one smaller line */
   #side .checkRow { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; justify-content: center; width: 100%; padding: 4px 0; }
   #side label.check { font-size: 10px; white-space: nowrap; }
   #side .checkRow > #phoneRemove { margin-left: auto; font-size: 10px; padding: 2px 6px; }
@@ -284,7 +294,10 @@
         <button id="syncBtn" type="button" disabled>Sync</button>
       </div>
     </div>
-    <div id="pbTitle" hidden>PIPQUEST // EDITOR<span class="pbVersion">v0.9.0</span></div>
+    <div id="titleBlock">
+      <div id="pbTitle" hidden>PIPQUEST // EDITOR<span class="pbVersion">v0.9.0</span></div>
+      <div id="pbCounts" class="muted"></div>
+    </div>
     <div class="group"><button id="openProject">Load file</button></div>
     <div class="projBox"><span class="projLabel">Project name</span><strong id="projName" title="Click to rename the project"></strong></div>
     <div class="group saveDivider"><button id="saveProject">Save file</button></div>
@@ -358,6 +371,7 @@
       </div>
       <button id="toggleMap" type="button" style="margin-left:auto">Hide map</button></div>
     <div id="map"></div>
+    <div id="mapSplitter" title="Drag to resize the map"></div>
     <div id="formBar"><span class="muted">TITLE</span><input id="f_title" type="text" autocomplete="off"><button id="f_newid" type="button">New ID</button><span id="f_id" class="idText"></span><button id="f_savequest" type="button" disabled>Save quest</button><button id="toggleForm" type="button">Hide editor</button></div>
     <div id="form"></div>
   </div>
@@ -2233,6 +2247,8 @@ function setTesting(on) {
 }
 function renderPackState() {
   document.body.classList.toggle("packLocked", isLocked());
+  const storyCount = new Set(quests.map((q) => q.chainId).filter(isStoryId)).size;
+  $("pbCounts").textContent = quests.length + " quest(s) · " + storyCount + " storyline(s) in " + (packName || "untitled");
   const el = $("packState");
   if (!el) return;
   const by = packMeta.authorName ? " by " + packMeta.authorName : "";
@@ -2332,7 +2348,7 @@ function renderStoryPanel() {
   const id = $("phoneStory").value;
   // The shown storyline's ID and number of steps, each on its own line.
   $("storyCurrent").innerHTML = isStoryId(id)
-    ? "Pack: " + esc(packName || "untitled") + "<br>ID: " + esc(id) + "<br>" + storylineQuests(id).length + " checkpoint(s), " + (storylineSteps(id) ? "OK" : "BROKEN")
+    ? "Pack: " + esc(packName || "untitled") + " · ID: " + esc(id) + " · " + storylineQuests(id).length + " checkpoint(s), " + (storylineSteps(id) ? "OK" : "BROKEN")
     : "No storyline. Press New to start one.";
   $("f_savequest").disabled = !q;
   $("storyLoad").disabled = !q || !isStoryId(id);
@@ -2421,8 +2437,15 @@ function setRightWidth(px) {
   localStorage.setItem("pdRightWidth", String(w));
   map.invalidateSize();
 }
+function applyMapHeight() {
+  const h = Number(localStorage.getItem("pdMapHeight")) || 0;
+  const hidden = document.body.classList.contains("formHidden");
+  $("map").style.height = !hidden && h ? h + "px" : "";
+  map.invalidateSize();
+}
 function setFormHidden(hidden) {
   document.body.classList.toggle("formHidden", hidden);
+  applyMapHeight();
   $("toggleForm").textContent = hidden ? "Show editor" : "Hide editor";
   localStorage.setItem("pdFormHidden", hidden ? "1" : "");
   map.invalidateSize();
@@ -2441,6 +2464,16 @@ function setRightHidden(hidden) {
   map.invalidateSize();
 }
 {
+  const mapSplitter = $("mapSplitter");
+  mapSplitter.addEventListener("pointerdown", (e) => { mapSplitter.setPointerCapture(e.pointerId); mapSplitter.classList.add("dragging"); });
+  mapSplitter.addEventListener("pointermove", (e) => {
+    if (!mapSplitter.hasPointerCapture(e.pointerId)) return;
+    const top = $("map").getBoundingClientRect().top;
+    const h = Math.max(80, Math.min(Math.round(e.clientY - top), Math.round(window.innerHeight * 0.8)));
+    localStorage.setItem("pdMapHeight", String(h));
+    applyMapHeight();
+  });
+  mapSplitter.addEventListener("pointerup", (e) => { mapSplitter.releasePointerCapture(e.pointerId); mapSplitter.classList.remove("dragging"); });
   const splitter = $("splitter");
   splitter.addEventListener("pointerdown", (e) => { splitter.setPointerCapture(e.pointerId); splitter.classList.add("dragging"); });
   splitter.addEventListener("pointermove", (e) => {
