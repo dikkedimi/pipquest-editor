@@ -141,6 +141,8 @@
   #termTitle { position: absolute; top: -7px; right: 8px; padding: 0 4px; background: #fff; font-size: 10px; line-height: 12px;
     letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; pointer-events: none; }
   body.pipboy #termTitle { background: var(--bg); color: var(--fg); }
+  /* narrow screens (iPad portrait): the centred row starts right of the phone box instead of running under it */
+  @media (max-width: 1160px) { body.laptop #topbar { padding-left: 278px; } body.laptop #topbar #status { flex-basis: 100%; margin-left: 0; } }
   #syncBtn.in-sync, body #syncBtn.in-sync { background: #2e7d32; color: #fff; border: 1px solid #2e7d32; }
   #syncBtn.not-synced, body #syncBtn.not-synced { background: #ef6c00; color: #fff; border: 1px solid #ef6c00; }
   body.pipboy #syncBtn.in-sync { background: var(--ok-bg); color: var(--fg); border: 1px solid var(--fg); }
