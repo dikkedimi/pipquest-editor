@@ -1878,7 +1878,7 @@ function setChip(state) {
   ["phonePin", "phonePinOk", "appPin"].forEach((id) => { $(id).hidden = !needPin; });
   $("syncBtn").hidden = needPin;   // while a PIN is asked for, its field takes the Sync button's place
   const msgs = {
-    "CONNECTED": "",   // the status label says it; no extra line needed
+    "CONNECTED": "Connected to the phone.",   // replaces "Enter the PIN" and other leftovers
     "PIN NEEDED": "Enter the 4-digit PIN shown on the phone.",
     "LOCKED": "Too many wrong PINs. Wait a minute, then try again.",
     "OFFLINE": "The phone is not answering. Check that WEB SHARE is on and the phone is on the same Wi-Fi.",
@@ -1983,12 +1983,18 @@ function appConnect() {
   sessionStorage.removeItem("pdPin");   // a PIN belongs to one phone
   if (!v) { localStorage.removeItem("pdPhoneBase"); setChip("NOT CONNECTED"); return; }
   if (!/^https?:\/\//i.test(v)) v = "http://" + v;
-  try { new URL(v); } catch (e) {   // e.g. a port above 65535: say so instead of "not answering"
+  let url;
+  try { url = new URL(v); } catch (e) {   // e.g. a port above 65535: say so instead of "not answering"
     connMsg("That address is not valid. Check the port: the phone shows its address, usually ending in :8080.");
     return;
   }
+  if (!url.port && url.protocol === "http:") v = url.origin + ":8080";   // no port typed: the phone's sync service is on 8080 (a phone app cannot use port 80)
   localStorage.setItem("pdPhoneBase", v);
   $("appAddr").value = v;
+  // Always show what Connect did: "Connecting..." first, then the outcome right away (one failed ping is enough
+  // here), even when it ends in the same state as before, e.g. Offline again or PIN needed again.
+  setChip("");
+  pingFails = 1;
   phoneStart();
 }
 
