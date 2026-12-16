@@ -239,6 +239,12 @@
   /* sidebar: buttons centred in each group; Delete is a small red button on its own row */
   #side .group, #side .bar { justify-content: center; text-align: center; }
   #side .group > .muted { width: 100%; }
+  /* the pack block is compact: no padding between its Import/Export row and its status line */
+  #side .packHead, #side .group:has(> #packState) { padding: 0; }
+  #side #packState { font-size: 11px; line-height: 1.2; }
+  #side .checkRow { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; justify-content: center; width: 100%; padding: 4px 0; }
+  #side label.check { font-size: 10px; white-space: nowrap; }
+  #side .checkRow > #phoneRemove { margin-left: auto; font-size: 10px; padding: 2px 6px; }
   /* Pack: Import/Export on one line, label left, buttons fill the rest. Storyline: label and dropdown on one line. */
   #side .packHead, #side .storyHead { justify-content: flex-start; flex-wrap: nowrap; align-items: center; text-align: left; }
   #side .packHead > .muted, #side .storyHead > .muted { width: auto; white-space: nowrap; }
@@ -301,11 +307,6 @@
       <button id="export" type="button">Export</button>
     </div>
     <div class="group" style="width:100%"><span id="packState" class="muted" style="width:100%"></span></div>
-    <div class="grid2">
-      <button id="packSign" type="button">Sign</button>
-      <button id="packPublish" type="button">Publish</button>
-      <button id="packUnlock" type="button">Unlock</button>
-    </div>
     <div class="group" style="width:100%"><select id="phonePack" style="width:100%" title="The packs of this project; packs marked (on phone) load from the phone when chosen"></select></div>
     <div class="grid2">
       <button id="packNew" type="button">New</button>
@@ -313,7 +314,12 @@
       <button id="phoneRename" type="button">Rename</button>
       <button id="phoneUndo" type="button" hidden>Undo</button>
     </div>
-    <div class="group" style="width:100%"><button id="phoneRemove" type="button" class="dangerSmall">Delete</button></div>
+    <div class="checkRow">
+      <label class="check" title="Test content: cannot be signed or published. Unlock the pack to change it."><input type="checkbox" id="packTesting"> Testing</label>
+      <label class="check" title="Sign with the phone's key (locks the pack). Uncheck to unlock (author only)."><input type="checkbox" id="packSigned"> Sign</label>
+      <label class="check" title="Publish: the phone may pass this pack on. Needs a signature; not for testing packs."><input type="checkbox" id="packPublished"> Publish</label>
+      <button id="phoneRemove" type="button" class="dangerSmall">Delete</button>
+    </div>
   </div>
   <div class="bar" id="storyPanel">
     <div class="group storyHead"><span class="muted">STORYLINE</span><select id="phoneStory" title="Storylines in this pack"></select></div>
@@ -693,7 +699,7 @@ function toEntry(q) {
 const STORE_KEY = "pipquest-editor-v1";
 // the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories} (declared before any startup code reads it)
 let projectPacks = {};   // the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories, notes}
-let packMeta = { sig: "", authorId: "", authorName: "", published: false, signedContent: null };   // the active pack's signing state
+let packMeta = { sig: "", authorId: "", authorName: "", published: false, testing: false, key: "", fp: "", signedContent: null };   // the active pack's signing state
 let packNotes = null;   // the active pack's notes: the pack's "notes" key (an array of strings), kept on import and export
 function projectData() {
   return { project: 1, title: projectName, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
@@ -1153,7 +1159,7 @@ function select(i) {
   frameView();
 }
 
-function refreshAll() { refreshStories(); renderPackList(); renderList(); renderMarkers(); renderForm(); markMissing(quests[selected]); renderRoute(); checkSignature(); renderPackState(); autosave(); }
+function refreshAll() { refreshStories(); renderPackList(); renderList(); renderMarkers(); renderForm(); markMissing(quests[selected]); renderRoute(); scheduleMeasure(); checkSignature(); renderPackState(); autosave(); }
 
 // Clicking the map places the selected quest.
 // A double-click on the map places the selected quest (a single click does nothing, so it can't move a quest by accident).
@@ -1208,7 +1214,18 @@ function packFromPackObject(pack, label) {
     fixAccuracy: p.fixAccuracy ?? ""
   }));
   const meta = { sig: typeof pack.sig === "string" ? pack.sig : "", authorId: pack.author?.pid || "",
-    authorName: pack.author?.name || "", published: pack.published === true, signedContent: null };
+    authorName: pack.author?.name || "", published: pack.published === true, testing: pack.testing === true,
+    key: pack.author?.key || "", fp: pack.author?.fp || "", signedContent: null };
+  // a journey (distance, climb, water crossings) belongs to the walk into its quest: it keeps its key, the two spots
+  // it joins, so it stays valid while they are unchanged. The pack's journey was written only when it was valid.
+  qs.forEach((q, i) => {
+    const jp = pack.quests[i]?.journey;
+    if (!jp || !isStoryId(q.chainId)) return;
+    const seq = qs.filter((x) => x.chainId === q.chainId).sort((a, b) => Number(a.chainIndex) - Number(b.chainIndex)).filter(spotted);
+    const k = seq.indexOf(q);
+    if (k < 1) return;
+    q.journey = { key: journeyKey(seq[k - 1], q), distanceM: jp.distanceM, climbM: jp.climbM, waterCrossings: jp.waterCrossings };
+  });
   return { name, quests: qs, storyNames: names, notes: Array.isArray(pack.notes) ? pack.notes : null, meta };
 }
 // Puts a pack into the project under its name and makes it the active pack. It counts as saved and synced (it came
@@ -1277,7 +1294,12 @@ function buildPack(focusBad = true) {
   }));
   const out = { pack: PACK_VERSION, name: packName || "Quest pack", quests: quests.map(toEntry), storylines };
   if (Array.isArray(packNotes) && packNotes.length) out.notes = packNotes;   // the pack keeps its notes
-  if (packMeta.sig) { out.author = { name: packMeta.authorName, pid: packMeta.authorId }; out.sig = packMeta.sig; }
+  if (packMeta.sig) {
+    const author = { name: packMeta.authorName, pid: packMeta.authorId };
+    if (packMeta.key) { author.key = packMeta.key; author.fp = packMeta.fp; }   // the dev signature has no key
+    out.author = author; out.sig = packMeta.sig;
+  }
+  if (packMeta.testing) out.testing = true;
   if (packMeta.published) out.published = true;
   return out;
 }
@@ -1639,6 +1661,30 @@ let routeTimer = null;
 function renderRoute() {
   clearTimeout(routeTimer);
   routeTimer = setTimeout(renderRouteNow, 600);
+}
+// Journeys of every storyline are measured by themselves, not only the one the route panel shows: a walk whose
+// journey is missing or stale is worked out (from the cache when the route is known) once the edits settle.
+// One storyline at a time. var: refreshAll can run before this part of the script has run.
+var measureTimer = null, measuring = false;
+function scheduleMeasure() {
+  clearTimeout(measureTimer);
+  measureTimer = setTimeout(measureAllJourneys, 1500);
+}
+async function measureAllJourneys() {
+  if (measuring) { scheduleMeasure(); return; }
+  measuring = true;
+  try {
+    for (const id of [...new Set(quests.map((q) => q.chainId).filter(isStoryId))]) {
+      const seq = storylineQuests(id).filter(spotted);
+      if (seq.length < 2 || seq.slice(1).every((q) => journeyFor(q))) continue;
+      const r = await computeRoute(seq, () => false);
+      if (r) storeJourneys(seq, r);   // also saves and refreshes the journey warning
+    }
+  } catch (err) {
+    setStatus("Journeys could not be measured: " + err.message);
+  } finally {
+    measuring = false;
+  }
 }
 function renderRouteNow() {
   const token = ++routeToken;
@@ -2033,6 +2079,8 @@ $("packNew").onclick = async () => {
   const n = name.trim();
   if (packNamesAll().includes(n)) { setStatus("A pack named \"" + n + "\" is already in the project."); return; }
   switchPack(n);
+  packMeta = { ...packMeta, testing: true };   // a new pack is test content until it is signed and tested
+  refreshAll();
   setStatus("Pack \"" + (n || "(untitled)") + "\" started (no quests yet).");
 };
 $("phoneSave").onclick = () => { savedPack = looseSnapshot(); saveLocally("The pack"); };
@@ -2089,7 +2137,7 @@ function moveQuestTo(target) {
 // The author's key is on the phone (made with the PID); the editor asks the phone to sign. A signed pack is locked:
 // any change clears the signature, and only the author can unlock it. Only a pack signed by the phone can be
 // published. A "dev:" signature marks a pack signed without the phone: locked, but never publishable.
-function defaultMeta() { return { sig: "", authorId: "", authorName: "", published: false, signedContent: null }; }
+function defaultMeta() { return { sig: "", authorId: "", authorName: "", published: false, testing: false, key: "", fp: "", signedContent: null }; }
 function sortKeys(v) { return Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v; }
 // The bytes that are signed: the whole pack except its signature and its published flag, keys sorted.
 function signedBytes(pack) { const { sig, published, ...rest } = pack; return JSON.stringify(sortKeys(rest)); }
@@ -2103,24 +2151,31 @@ function checkSignature() {
   setStatus("Edited after signing: the signature is cleared. Sign the pack again when it is ready.");
 }
 async function signPack() {
+  if (packMeta.testing) { setStatus("A testing pack cannot be signed. Uncheck Testing first."); return; }
+  if (!phonePid) { setStatus("Connect to the phone first: its PID is the author identity."); return; }
   let pack;
   try { pack = buildPack(true); } catch (err) { setStatus("Cannot sign yet: " + err.message); return; }
-  if (!phonePid) { setStatus("Connect to the phone first: its PID is the author identity."); return; }
+  // the phone's public key goes into the signed bytes (author.key, author.fp); the private key never leaves the phone
+  let key = "", fp = "", sig = "", note = "";
   pack.author = { name: phoneCallsign, pid: phonePid };
-  const text = signedBytes(pack);
-  let sig, note = "";
   try {
-    sig = (await (await phoneFetch("/api/sign", { method: "POST", headers: { "Content-Type": "text/plain" }, body: text })).json()).sig;
+    const k = await (await phoneFetch("/api/signing-key")).json();
+    key = k.key; fp = k.fp;
+    pack.author.key = key; pack.author.fp = fp;
+    sig = (await (await phoneFetch("/api/sign", { method: "POST", headers: { "Content-Type": "text/plain" }, body: signedBytes(pack) })).json()).sig;
   } catch (err) {
     if (err.network || err.needPin || err.locked || !/\(404\)/.test(err.message)) { setStatus("Signing failed: " + err.message); return; }
-    sig = "dev:" + sha256Hex(text);   // the phone cannot sign yet (no endpoint): a development signature
+    // the phone has no signing endpoint yet: a development signature (never publishable, no key)
+    key = ""; fp = ""; pack.author = { name: phoneCallsign, pid: phonePid };
+    sig = "dev:" + sha256Hex(signedBytes(pack));
     note = " DEV signature: the phone cannot sign yet, so this pack cannot be published.";
   }
-  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, published: false, signedContent: packSnapshot() };
+  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, key, fp, published: false, testing: false, signedContent: packSnapshot() };
   refreshAll();
   setStatus("Signed as " + phoneCallsign + " (locked)." + note);
 }
 function publishPack() {
+  if (packMeta.testing) { setStatus("A testing pack cannot be published. Uncheck Testing first."); return; }
   if (!isRealSig()) { setStatus("Only a pack signed by the phone can be published."); return; }
   try { buildPack(true); } catch (err) { setStatus("Cannot publish: " + err.message); return; }
   packMeta = { ...packMeta, published: true };
@@ -2136,9 +2191,16 @@ function unpublishPack() {
 function unlockPack() {
   if (!isAuthor()) { setStatus("Only the author can unlock this pack."); return; }
   if (!confirm("Unlock the pack? The signature is cleared, and the pack can change until it is signed again.")) return;
-  packMeta = defaultMeta();
+  packMeta = { ...defaultMeta(), testing: packMeta.testing };
   refreshAll();
   setStatus("Unlocked. Sign the pack again when it is ready.");
+}
+// Testing: test content. Only while unlocked; it clears the publish flag and blocks signing and publishing.
+function setTesting(on) {
+  if (isLocked()) { setStatus("Unlock the pack before changing Testing."); renderPackState(); return; }
+  packMeta = { ...packMeta, testing: on, published: false };
+  refreshAll();
+  setStatus(on ? "Testing: the pack cannot be signed or published." : "Testing off: the pack can be signed.");
 }
 function renderPackState() {
   document.body.classList.toggle("packLocked", isLocked());
@@ -2147,15 +2209,19 @@ function renderPackState() {
   const by = packMeta.authorName ? " by " + packMeta.authorName : "";
   const signed = !packMeta.sig ? "UNSIGNED: editable."
     : (isRealSig() ? "SIGNED" + by + ": locked." : "SIGNED (DEV, the phone cannot sign yet): locked.");
-  el.textContent = signed + (packMeta.published ? " PUBLISHED." : " Not published.");
-  $("packSign").disabled = isLocked();
-  $("packUnlock").disabled = !isLocked() || !isAuthor();
-  $("packPublish").textContent = packMeta.published ? "Unpublish" : "Publish";
-  $("packPublish").disabled = packMeta.published ? !isAuthor() : !isRealSig();
+  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.");
+  $("packTesting").checked = !!packMeta.testing;
+  $("packTesting").disabled = isLocked();
+  $("packSigned").checked = isLocked();
+  $("packSigned").disabled = isLocked() ? !isAuthor() : !!packMeta.testing;
+  $("packPublished").checked = !!packMeta.published;
+  $("packPublished").disabled = packMeta.published ? !isAuthor() : (!isRealSig() || !!packMeta.testing);
 }
-$("packSign").onclick = signPack;
-$("packPublish").onclick = () => (packMeta.published ? unpublishPack() : publishPack());
-$("packUnlock").onclick = unlockPack;
+// Each checkmark does its action, then the row shows the real state (a refused action unticks again).
+const afterCheck = (action) => Promise.resolve().then(action).then(renderPackState);   // runs the action, then shows the new state
+$("packTesting").onchange = (e) => afterCheck(() => setTesting(e.target.checked));
+$("packSigned").onchange = (e) => afterCheck(() => (e.target.checked ? signPack() : unlockPack()));
+$("packPublished").onchange = (e) => afterCheck(() => (e.target.checked ? publishPack() : unpublishPack()));
 
 // SYNC: every pack of the project goes to the phone (the renames, removals and deletions first).
 async function syncToPhone() {
