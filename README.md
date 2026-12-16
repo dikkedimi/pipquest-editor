@@ -10,6 +10,8 @@ Web Based Editor for quest packs PipDroid MKII
   the phone's sync service (phone app: Notes > Extras > PIPQUEST EDITOR SYNC).
 - `quest-editor-app/` is an Electron app. 
 
+![The PipQuest editor (Mac app): a storyline on the satellite map, with its route panel](docs/images/editor-mac.png)
+
   
 ## Functionality
 - Create quests in the real world, with different completion gate options.
