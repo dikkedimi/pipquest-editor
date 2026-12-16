@@ -2,3 +2,4 @@ node_modules/
 dist/
 www/
 .DS_Store
+dist-next/

@@ -39,7 +39,8 @@ ipcMain.handle("pd:request", async (_event, url, opts = {}) => {
     });
     return { status: res.status, body: await res.text() };
   } catch (e) {
-    return { status: 0, body: "" };
+    // error: the network error code (e.g. EHOSTUNREACH when macOS Local Network privacy blocks the app), for the page's message
+    return { status: 0, body: "", error: (e.cause && e.cause.code) || e.name || "" };
   }
 });
 

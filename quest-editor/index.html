@@ -261,6 +261,8 @@
   #storyCurrent { font-size: 11px; line-height: 1.2; }   /* storyline info: one smaller line */
   #side .checkRow { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; justify-content: center; width: 100%; padding: 4px 0; }
   #side label.check { font-size: 10px; white-space: nowrap; }
+  #side label.check.needPhone, body.pipboy #side label.check.needPhone { color: #c62828; }
+  body.pipboy #side label.check.needPhone { color: #ff4d4d; }
   #side .checkRow > #phoneRemove { margin-left: auto; font-size: 10px; padding: 2px 6px; }
   /* Pack: Import/Export on one line, label left, buttons fill the rest. Storyline: label and dropdown on one line. */
   #side .packHead, #side .storyHead { justify-content: flex-start; flex-wrap: nowrap; align-items: center; text-align: left; }
@@ -1848,7 +1850,7 @@ async function phoneFetch(path, opts = {}) {
   if (PHONE_APP) {
     if (!phoneBase()) throw unreachable();
     const res = await window.pdApp.request(phoneBase() + path, opts).catch(() => null);   // the app's main process makes the call
-    if (!res || !res.status) throw unreachable();
+    if (!res || !res.status) { const e = unreachable(); e.code = res && res.error; throw e; }
     r = new Response(res.body, { status: res.status });
   } else {
     try { r = await fetch(path, opts); } catch (e) { throw unreachable(); }
@@ -1894,6 +1896,7 @@ function setChip(state) {
   document.body.classList.toggle("gated", !online && SERVED_BY_PHONE);
   document.body.classList.toggle("laptop", PHONE_APP);
   if (needPin) pinBox().focus();
+  markPublishNeedsPhone();
   renderStoryPanel();
 }
 
@@ -1941,7 +1944,12 @@ async function pingPhone() {
     if (err.needPin) setChip("PIN NEEDED");
     else if (err.locked) setChip("LOCKED");
     else if (err.network && ++pingFails < 2) { if (!phoneState) setChip(""); }   // one miss: keep the state
-    else setChip("OFFLINE");
+    else {
+      setChip("OFFLINE");
+      // "No route to host" while the phone is up: on macOS 15+ the system's Local Network privacy blocks the app
+      if (err.code === "EHOSTUNREACH" && before !== "OFFLINE" && /Mac/.test(navigator.platform))
+        connMsg("The phone cannot be reached from this app. If WEB SHARE is on, macOS is probably blocking it: System Settings > Privacy & Security > Local Network, turn on PipQuest Editor, then Connect again.");
+    }
     return false;
   }
 }
@@ -2298,6 +2306,15 @@ function renderPackState() {
   $("packSigned").disabled = isLocked() ? !isAuthor() : !!packMeta.testing;
   $("packPublished").checked = !!packMeta.published;
   $("packPublished").disabled = packMeta.published ? !isAuthor() : (!isRealSig() || !!packMeta.testing);
+  markPublishNeedsPhone();
+}
+// Publishing uses the phone's key: in the laptop app the Publish label is red while the phone is not connected.
+function markPublishNeedsPhone() {
+  const label = $("packPublished").parentElement;
+  const off = PHONE_APP && phoneState !== "CONNECTED";
+  label.classList.toggle("needPhone", off);
+  label.title = "Publish: the phone may pass this pack on. Needs a signature; not for testing packs." +
+    (off ? " Connect the phone first: it holds the key." : "");
 }
 // Each checkmark does its action, then the row shows the real state (a refused action unticks again).
 const afterCheck = (action) => Promise.resolve().then(action).then(renderPackState);   // runs the action, then shows the new state
