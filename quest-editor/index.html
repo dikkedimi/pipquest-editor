@@ -2080,6 +2080,7 @@ async function syncToPhone() {
     for (const name of names) {
       switchPack(name);   // the pack being sent is the active one
       const pack = buildPack();
+      delete pack.notes;   // development notes stay in unpublished packs: never sent to the phone or gossiped
       pack.name = collectionName();
       const res = await phoneUpsert(pack);
       added += res.added; updated += res.updated; rejected += res.invalid;
