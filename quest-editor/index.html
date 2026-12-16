@@ -29,8 +29,8 @@
   /* a vertical line after Save file, like the one after the PIPQUEST title */
   #topbar .saveDivider { border-right: 2px solid #ccc; padding-right: 14px; align-self: stretch; }
   /* top-left corner: the phone box (Termlink), with the coffee link under it */
-  #topLeft { position: absolute; left: 8px; top: 10px; width: 254px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-  #topbar #coffee { font-size: 16px; color: inherit; }
+  #topLeft { position: absolute; left: 8px; top: 10px; width: 254px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+  #topbar #coffee { font-size: 12px; line-height: 1.1; color: inherit; }
   body.pipboy #topbar .saveDivider { border-right-color: var(--fg); }
   /* the status strip is as wide as the map: it starts where the left column ends */
   #topbar #status { flex: 0 0 calc(100% - 270px); margin-left: 270px; min-height: 1.2em; text-align: center; }
@@ -43,8 +43,9 @@
   #list div.sel { background: #e6f2e6; }
   #main { flex: 1; display: flex; flex-direction: row; min-width: 0; }
   #right { width: 260px; flex: none; display: flex; flex-direction: column; border-left: 1px solid #ccc; }
-  #splitter { width: 6px; flex: none; cursor: col-resize; background: #ddd; }
-  #splitter:hover, #splitter.dragging { background: var(--fg); }
+  #splitter, #sideSplitter { width: 6px; flex: none; cursor: col-resize; background: #ddd; touch-action: none; }
+  #splitter:hover, #splitter.dragging, #sideSplitter:hover, #sideSplitter.dragging { background: var(--fg); }
+  #side { flex: none; }
   /* route panel hidden: a narrow strip that keeps its button at the top */
   body.rightHidden #right { width: 34px !important; }
   body.rightHidden #splitter, body.rightHidden #routeInfo { display: none; }
@@ -72,7 +73,7 @@
   #mapBar #search input { padding: 3px; }
   #mapBar #search button { padding: 3px 7px; }
   body.pipboy #mapBar { border-bottom-color: var(--fg); }
-  body.pipboy #splitter { background: var(--fg-dim); }
+  body.pipboy #splitter, body.pipboy #sideSplitter { background: var(--fg-dim); }
   #routeInfo { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px; font-size: 15px; }
   #routeInfo table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   #routeInfo td, #routeInfo th { text-align: left; padding: 3px 4px; border-bottom: 1px solid #ddd; vertical-align: top; }
@@ -361,6 +362,7 @@
   <div id="list"></div>
   <div class="bar"><button id="new">New quest</button></div>
 </div>
+<div id="sideSplitter" title="Drag to resize the left column"></div>
 <div id="main">
   <div id="formCol">
     <div id="mapBar"><span class="muted">MAP</span>
@@ -2308,7 +2310,7 @@ function renderPackState() {
   $("packSigned").checked = isLocked();
   $("packSigned").disabled = isLocked() ? !isAuthor() : !!packMeta.testing;
   $("packPublished").checked = !!packMeta.published;
-  $("packPublished").disabled = packMeta.published ? !isAuthor() : (!isRealSig() || !!packMeta.testing);
+  $("packPublished").dataset.baseDisabled = (packMeta.published ? !isAuthor() : (!isRealSig() || !!packMeta.testing)) ? "1" : "";
   markPublishNeedsPhone();
 }
 // Publishing uses the phone's key: in the laptop app the Publish label is red while the phone is not connected.
@@ -2316,6 +2318,8 @@ function markPublishNeedsPhone() {
   const label = $("packPublished").parentElement;
   const off = PHONE_APP && phoneState !== "CONNECTED";
   label.classList.toggle("needPhone", off);
+  const base = $("packPublished").dataset.baseDisabled;   // set by renderPackState; until then keep it off
+  $("packPublished").disabled = off || base === undefined || !!base;   // greyed out without the phone
   label.title = "Publish: the phone may pass this pack on. Needs a signature; not for testing packs." +
     (off ? " Connect the phone first: it holds the key." : "");
 }
@@ -2487,6 +2491,13 @@ function askText(message, initial = "") {
   });
 }
 
+// Left column: drag its splitter to resize it; the width is kept in this browser.
+function setSideWidth(px) {
+  const w = Math.max(220, Math.min(Math.round(px), Math.round(window.innerWidth * 0.45)));
+  $("side").style.width = w + "px";
+  localStorage.setItem("pdSideWidth", String(w));
+  map.invalidateSize();
+}
 // Route panel: drag the splitter to resize it, or hide it; the width and the hidden state are kept in this browser.
 function setRightWidth(px) {
   const w = Math.max(180, Math.min(Math.round(px), Math.round(window.innerWidth * 0.6)));
@@ -2538,6 +2549,13 @@ function setRightHidden(hidden) {
     applyMapHeight();
   });
   mapSplitter.addEventListener("pointerup", (e) => { mapSplitter.releasePointerCapture(e.pointerId); mapSplitter.classList.remove("dragging"); });
+  const sideSplitter = $("sideSplitter");
+  sideSplitter.addEventListener("pointerdown", (e) => { sideSplitter.setPointerCapture(e.pointerId); sideSplitter.classList.add("dragging"); });
+  sideSplitter.addEventListener("pointermove", (e) => {
+    if (sideSplitter.hasPointerCapture(e.pointerId)) setSideWidth(e.clientX - $("side").getBoundingClientRect().left);
+  });
+  sideSplitter.addEventListener("pointerup", (e) => { sideSplitter.releasePointerCapture(e.pointerId); sideSplitter.classList.remove("dragging"); });
+  if (localStorage.getItem("pdSideWidth")) setSideWidth(Number(localStorage.getItem("pdSideWidth")));
   const splitter = $("splitter");
   splitter.addEventListener("pointerdown", (e) => { splitter.setPointerCapture(e.pointerId); splitter.classList.add("dragging"); });
   splitter.addEventListener("pointermove", (e) => {
