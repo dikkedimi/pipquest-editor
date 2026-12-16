@@ -367,6 +367,7 @@
       <div id="search">
         <input id="place" type="search" placeholder="Search a place (PDOK, Netherlands), then double-click the exact spot on the map">
         <button id="placeGo" type="button">Find</button>
+        <button id="recentSpot" type="button" title="The last spot set for a quest: click to go back to it" hidden></button>
         <div id="results"></div>
       </div>
       <button id="toggleMap" type="button" style="margin-left:auto">Hide map</button></div>
@@ -805,6 +806,7 @@ async function searchPlace(query) {
       if (selected === null) { quests.push(blankQuest()); selected = quests.length - 1; }
       quests[selected].lat = +lat.toFixed(6);
       quests[selected].lng = +lng.toFixed(6);
+      noteRecentSpot(lat, lng);
       map.setView([lat, lng], 18);
       results.style.display = "none";
       refreshAll();
@@ -1048,6 +1050,7 @@ function bindForm() {
   bind("f_title", "title"); bind("f_desc", "description"); bind("f_author", "author"); bind("f_research", "researchNotes");
   bind("f_diff", "difficulty", Number); bind("f_terr", "terrain", Number);
   bind("f_lat", "lat", Number); bind("f_lng", "lng", Number);
+  ["f_lat", "f_lng"].forEach((id) => { const el = $(id); if (el) el.onchange = () => { const q = quests[selected]; if (q) noteRecentSpot(q.lat, q.lng); }; });
   bind("f_acc", "fixAccuracy");
   // Checkpoint: changes only on Enter. The quest takes the new number and the quest that had it takes this one's
   // old number (a swap). Numbers stay 1..N in the storyline, so gaps and duplicates cannot happen.
@@ -1180,10 +1183,24 @@ function refreshAll() { refreshStories(); renderPackList(); renderList(); render
 // A double-click on the map places the selected quest (a single click does nothing, so it can't move a quest by accident).
 // Double-click zoom is off for that; zoom with the + and - buttons or the scroll wheel.
 map.doubleClickZoom.disable();
+// The last spot given to a quest, kept so the map can go back to it (the place search is not always exact).
+function noteRecentSpot(lat, lng) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  const spot = { lat: +(+lat).toFixed(6), lng: +(+lng).toFixed(6) };
+  localStorage.setItem("pdRecentSpot", JSON.stringify(spot));
+  showRecentSpot();
+}
+function showRecentSpot() {
+  const b = $("recentSpot"), spot = JSON.parse(localStorage.getItem("pdRecentSpot") || "null");
+  b.hidden = !spot;
+  if (spot) { b.textContent = "\u21BA " + spot.lat.toFixed(5) + ", " + spot.lng.toFixed(5); b.dataset.lat = spot.lat; b.dataset.lng = spot.lng; }
+}
+$("recentSpot").onclick = () => map.setView([Number($("recentSpot").dataset.lat), Number($("recentSpot").dataset.lng)], 18);
 map.on("dblclick", (e) => {
   if (selected === null) return;
   quests[selected].lat = +e.latlng.lat.toFixed(6);
   quests[selected].lng = +e.latlng.lng.toFixed(6);
+  noteRecentSpot(quests[selected].lat, quests[selected].lng);
   renderForm(); renderMarkers();
 });
 
@@ -1441,7 +1458,7 @@ async function elevationsFor(points) {
       "&longitude=" + keys.map((k) => k.split(",")[1]).join(",");
     let r = null;
     for (let attempt = 0; attempt < 4; attempt++) {   // rate-limited: wait longer each time, then retry
-      r = await fetch(url);
+      r = await fetch(url, { signal: AbortSignal.timeout(20000) });
       if (r.status !== 429) break;
       const why = await r.text();
       if (/daily/i.test(why)) { blockElevationUntilReset(); throw new Error(ELEV_DAILY_MSG); }
@@ -1465,7 +1482,7 @@ async function waterNear(pts) {
   if ((n - s) * (e - w) > MAX_WATER_AREA_DEG2) return null;
   const bbox = [w, s, e, n].map((v) => v.toFixed(5)).join(",");
   if (waterCache.has(bbox)) return waterCache.get(bbox);
-  const r = await fetch(BGT_WATER_URL + "?bbox=" + bbox + "&limit=1000&f=json");
+  const r = await fetch(BGT_WATER_URL + "?bbox=" + bbox + "&limit=1000&f=json", { signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error("water service " + r.status);
   const json = await r.json();
   const out = [];
@@ -1510,7 +1527,7 @@ async function walkingJourney(a, b) {
   const key = journeyKey(a, b);
   if (journeyCache.has(key)) return journeyCache.get(key);
   const r = await fetch(ROUTING_URL + a.lng.toFixed(6) + "," + a.lat.toFixed(6) + ";" + b.lng.toFixed(6) + "," + b.lat.toFixed(6) +
-    "?overview=full&geometries=geojson");
+    "?overview=full&geometries=geojson", { signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error("routing service " + r.status);
   const j = await r.json();
   if (j.code !== "Ok" || !j.routes || !j.routes.length) throw new Error("no walking path (" + j.code + ")");
@@ -1779,6 +1796,7 @@ function renderRouteNow() {
 }
 
 $("mapStyle").onchange = () => setMapStyle($("mapStyle").value);
+showRecentSpot();
 $("mapView").onchange = () => { mapView = $("mapView").value; renderMarkers(); renderRoute(); frameView(); };
 
 window.addEventListener("resize", () => map.invalidateSize());
@@ -2437,12 +2455,18 @@ function setRightWidth(px) {
   localStorage.setItem("pdRightWidth", String(w));
   map.invalidateSize();
 }
+// The map and the form share the space under the map bar 50/50, unless the map height was dragged (then it is kept).
 function applyMapHeight() {
-  const h = Number(localStorage.getItem("pdMapHeight")) || 0;
+  let h = Number(localStorage.getItem("pdMapHeight")) || 0;
   const hidden = document.body.classList.contains("formHidden");
+  if (!h && !hidden) {
+    const bars = $("mapBar").offsetHeight + $("formBar").offsetHeight + $("mapSplitter").offsetHeight;
+    h = Math.max(80, Math.round(($("formCol").clientHeight - bars) / 2));
+  }
   $("map").style.height = !hidden && h ? h + "px" : "";
   map.invalidateSize();
 }
+window.addEventListener("resize", () => { if (!localStorage.getItem("pdMapHeight")) applyMapHeight(); });
 function setFormHidden(hidden) {
   document.body.classList.toggle("formHidden", hidden);
   applyMapHeight();
@@ -2462,6 +2486,7 @@ function setRightHidden(hidden) {
   $("toggleRight").title = hidden ? "Show route" : "Hide route";
   localStorage.setItem("pdRightHidden", hidden ? "1" : "0");
   map.invalidateSize();
+  if (!hidden) renderRoute();   // showing the panel checks the route against the cache
 }
 {
   const mapSplitter = $("mapSplitter");
