@@ -1337,26 +1337,27 @@ function buildPack(focusBad = true) {
   return out;
 }
 
+// Saves a JSON export. The iPad app supplies pdApp.saveFile (Share sheet); browsers and the laptop app download it
+// (the laptop app turns the download into a native save dialog).
+function saveFile(name, text) {
+  if (window.pdApp && window.pdApp.saveFile) { window.pdApp.saveFile(name, text).catch(() => setStatus("Export cancelled.")); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 $("export").onclick = () => {
   let pack;
   try { pack = buildPack(); } catch (err) { setStatus(err.message); return; }
-  const blob = new Blob([JSON.stringify(pack, null, 2) + "\n"], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = (packName || "quests").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".pack.json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  saveFile((packName || "quests").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".pack.json", JSON.stringify(pack, null, 2) + "\n");
   const missing = journeysMissing();
   setStatus("Exported " + quests.length + " quest(s)." + (missing ? " " + missing + " walk(s) have no journey yet: open their storyline's route so the walk is measured." : ""));
 };
 
 $("saveProject").onclick = () => {
-  const blob = new Blob([JSON.stringify(projectData(), null, 2) + "\n"], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = (projectName || "quest-editor-project").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".project.json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  saveFile((projectName || "quest-editor-project").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".project.json", JSON.stringify(projectData(), null, 2) + "\n");
   setStatus("Project saved (no plain codes in it). Codes must be retyped to change them.");
 };
 $("openProject").onclick = () => $("projectFile").click();

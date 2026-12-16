@@ -9,6 +9,8 @@ Web Based Editor for quest packs PipDroid MKII
 -  `quest-editor/` — the editor page (one HTML file). Opens in a browser; with the laptop app it also talks to
   the phone's sync service (phone app: Notes > Extras > PIPQUEST EDITOR SYNC).
 - `quest-editor-app/` is an Electron app. 
+- `quest-editor-ipad/` is the iPad app (Capacitor, iPadOS 16+): the same page, with phone sync done natively and exports
+  through the Share sheet. `npm install`, then `npm run open` opens Xcode (pick your team under Signing, then Run).
 
 ![The PipQuest editor (Mac app): a storyline on the satellite map, with its route panel](docs/images/editor-mac.png)
 
@@ -41,7 +43,9 @@ I use this because it’s my hobby laptop :P
 `npm install`,
 then `npm start`;
 `npm run smoke` checks the page;
-`npm run dist:mac` builds the macOS app
+`npm run dist:mac` builds the macOS app, for Apple Silicon and Intel (`dist/*-mac-arm64.dmg`, `dist/*-mac-x64.dmg`),
+macOS 12 Monterey or newer. Not signed: the first launch needs right-click > Open (Monterey) or
+System Settings > Privacy & Security > Open Anyway (newer macOS). Releases go on the GitHub Releases page, not in git;
 and `npm run dist:linux` the Linux app.
 
 ### Other OSes

@@ -1,0 +1,10 @@
+{
+  "appId": "dev.pipquest.editor",
+  "appName": "PipQuest Editor",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "always",
+    "scrollEnabled": false,
+    "backgroundColor": "#000000"
+  }
+}
