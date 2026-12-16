@@ -1983,6 +1983,10 @@ function appConnect() {
   sessionStorage.removeItem("pdPin");   // a PIN belongs to one phone
   if (!v) { localStorage.removeItem("pdPhoneBase"); setChip("NOT CONNECTED"); return; }
   if (!/^https?:\/\//i.test(v)) v = "http://" + v;
+  try { new URL(v); } catch (e) {   // e.g. a port above 65535: say so instead of "not answering"
+    connMsg("That address is not valid. Check the port: the phone shows its address, usually ending in :8080.");
+    return;
+  }
   localStorage.setItem("pdPhoneBase", v);
   $("appAddr").value = v;
   phoneStart();
