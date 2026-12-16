@@ -28,7 +28,9 @@
   #topbar .group { width: auto; padding: 0; }
   /* a vertical line after Save file, like the one after the PIPQUEST title */
   #topbar .saveDivider { border-right: 2px solid #ccc; padding-right: 14px; align-self: stretch; }
-  #topbar #coffee { position: absolute; left: 8px; top: 6px; font-size: 16px; color: inherit; }
+  /* top-left corner: the phone box (Termlink), with the coffee link under it */
+  #topLeft { position: absolute; left: 8px; top: 10px; width: 254px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+  #topbar #coffee { font-size: 16px; color: inherit; }
   body.pipboy #topbar .saveDivider { border-right-color: var(--fg); }
   /* the status strip is as wide as the map: it starts where the left column ends */
   #topbar #status { flex: 0 0 calc(100% - 270px); margin-left: 270px; min-height: 1.2em; text-align: center; }
@@ -124,7 +126,7 @@
   body.pipboy #phoneStatus.good { color: #1aff80; }
   body.pipboy #phoneStatus.bad { color: #ff4d4d; }
   /* phone connection: a box at the left of the top bar, just below the coffee link, taken out of the centred row (the left column is 270px wide) */
-  #phoneTop { position: absolute; left: 8px; top: 30px; flex: none; width: 254px; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; border: 1px solid #ccc; font-size: 12px; line-height: 1.2; }
+  #phoneTop { position: relative; flex: none; width: 254px; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; border: 1px solid #ccc; font-size: 12px; line-height: 1.2; }
   #phoneTop[hidden] { display: none; }
   #phoneTop .group { width: 100%; padding: 0; }
   #phoneTop .connRow { display: flex; gap: 4px; }
@@ -137,7 +139,6 @@
   #phoneTop #appAddr { flex: 1; min-width: 0; width: 100px; box-sizing: border-box; font-size: 13px; }
   body.pipboy #phoneTop { border-color: var(--fg); }
   /* the box's name sits in its top border, so it takes no room */
-  #phoneTop { position: absolute; }
   #termTitle { position: absolute; top: -7px; right: 8px; padding: 0 4px; background: #fff; font-size: 10px; line-height: 12px;
     letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; pointer-events: none; }
   body.pipboy #termTitle { background: var(--bg); color: var(--fg); }
@@ -293,7 +294,7 @@
   </div>
 </div>
 <div id="topbar">
-    <a id="coffee" href="https://buymeacoffee.com/grootger" target="_blank" rel="noopener">Buy me a coffee</a>
+    <div id="topLeft">
     <div id="phoneTop" hidden>
       <span id="termTitle">RutCo Industries (TM) Termlink</span>
       <div class="group phoneRow"><span class="phoneLabel">Phone:</span><input id="appAddr" class="appOnly" type="text" placeholder="192.168.1.20:8080"><span id="phoneStatus">Not connected</span></div>
@@ -303,6 +304,8 @@
         <input id="appPin" class="appOnly" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="PIN (4 digits)" hidden>
         <button id="syncBtn" type="button" disabled>Sync</button>
       </div>
+    </div>
+    <a id="coffee" href="https://buymeacoffee.com/grootger" target="_blank" rel="noopener">Buy me a coffee</a>
     </div>
     <div id="titleBlock">
       <div id="pbTitle" hidden>PIPQUEST // EDITOR<span class="pbVersion">v0.9.0</span></div>

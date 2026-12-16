@@ -42,7 +42,8 @@
         "deb"
       ],
       "category": "Utility"
-    }
+    },
+    "afterPack": "scripts/unique-uuid.js"
   },
   "devDependencies": {
     "electron": "^36.9.5",
