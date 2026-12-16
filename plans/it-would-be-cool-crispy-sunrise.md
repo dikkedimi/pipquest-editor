@@ -93,40 +93,13 @@ Open items and ideas (summary; the pack's `notes` key is the source):
   (per-quest field or not): open, to be decided in this repo. Not discussed in the PipDroid repo.
 - Phone side: the "Quest notes" filter in NOTES is only an idea (PipDroid `PLAN.md`, Ideas).
 
-## Files in tools/ and plans/ (not tracked by git)
+## Beno Hofman pack work: moved to its own repo (2026-12-16)
 
-Git reports `plans/` and `tools/` as untracked. Nothing in them has been added to git yet.
+The pack work now lives in its own repo: `~/Development/Github/benos-stad-pack` (last commit 1cc4b2e). That repo holds
+the scripts, the source data, `placed.xlsx`, `raw/` (except `genealogie.html`), the pack and the exports. Its code was
+checked: the build reproduces the committed `benos-stad.pack.json`. Make all future pack changes there.
 
-- `plans/it-would-be-cool-crispy-sunrise.md`: this plan.
-- `tools/benos-stad/`: Beno Hofman pack work.
-  - Scripts: `parse.js`, `classify.js`, `buildings.js`, `routes.py`, `read_xlsx.py`, `build-pack.js`.
-  - Data: `episodes.json`, `places.json`, `buildings.json`, `routes.json`, `unplaced.csv` (has the Quest Research Notes column).
-  - Source: `placed.xlsx` (placed episodes; the notes you added are here), `raw/` (`all.txt`, `entries.txt`,
-    `genealogie.html`, `have.txt`, and more).
-  - Output: `benos-stad.pack.json` (the pack, built by `build-pack.js`), `beno-s-stad.pack-export.json`,
-    `beno-s-stad.pack-export-signed.json`.
-  - Junk: `tools/.DS_Store`.
-- Open: whether the pack exports (signed one in particular) should be committed, and whether `raw/` should be kept in git.
-
-
-## Signing, publishing and research notes (2026-12-16, plan)
-Follows `docs/pack-factions-and-signing.md` section 2 (author identity and signature).
-- **Identity:** the author's PID (`PID-XXXXXXXX`) and callsign, with a key pair made in the editor (ECDSA P-256 via
-  WebCrypto). The private key is stored as a non-extractable CryptoKey in IndexedDB.
-- **Signed (lock):** a pack gets top-level `author` `{name, pid, key, fp}` and `sig` over the canonical JSON (keys
-  sorted, no `sig`). Opening a signed pack that another key made is read-only. Verification: `VERIFIED`, `MODIFIED`
-  (warning, read-only), `UNSIGNED` (editable).
-- **Unlock and re-sign:** only the author's key (fingerprint match). Any edit clears the signature.
-- **Published:** a top-level `published: true` flag. Allowed only when the pack is signed, all quests pass the
-  editor's checks, and the author confirms it was tested. Only the author can unpublish. The phone propagates over
-  gossip only published packs (phone side: to do).
-- **Notes:** pack notes and per-quest Quest Research Notes never go to the phone. They stay in exports and imports.
-- **Map framing:** `frameView()` re-reads the map size before fitting; to verify in the app.
-
-## Decided (2026-12-16)
-- **Key location:** the signing key lives on the phone, created with the PID. The editor asks the phone to sign, over the
-  PIN-protected connection. Editing and export need no phone. Signing and unlocking do.
-- **Publish rule:** a pack MUST be signed before it can be published. Unsigned or unpublished packs never travel over
-  network gossip. Reason: XP rewards must not differ between players for the same quest.
-- **Still open:** whether "tested" is also required before publishing.
-- **Map framing:** `frameView()` re-reads the map size before fitting. Not yet confirmed on screen.
+- `tools/benos-stad/` in this repo is a copy kept until the move is confirmed. It can be removed after that.
+- `tools/benos-stad/raw/genealogie.html` is a saved third-party web page. It was not copied to the new repo. Decide
+  whether to keep it at all.
+- `plans/` stays in this repo.
