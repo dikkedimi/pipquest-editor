@@ -96,10 +96,9 @@ Open items and ideas (summary; the pack's `notes` key is the source):
 ## Beno Hofman pack work: moved to its own repo (2026-12-16)
 
 The pack work now lives in its own repo: `~/Development/Github/benos-stad-pack` (last commit 1cc4b2e). That repo holds
-the scripts, the source data, `placed.xlsx`, `raw/` (except `genealogie.html`), the pack and the exports. Its code was
+the scripts, the source data, `placed.xlsx`, `raw/` (including `genealogie.html`, a research note for the Bommen Berend quest), the pack and the exports (commit 38c6fd7). Its code was
 checked: the build reproduces the committed `benos-stad.pack.json`. Make all future pack changes there.
 
 - `tools/benos-stad/` in this repo is a copy kept until the move is confirmed. It can be removed after that.
-- `tools/benos-stad/raw/genealogie.html` is a saved third-party web page. It was not copied to the new repo. Decide
-  whether to keep it at all.
+- `tools/benos-stad/raw/genealogie.html` is now also in the new repo (38c6fd7), as a research note.
 - `plans/` stays in this repo.
