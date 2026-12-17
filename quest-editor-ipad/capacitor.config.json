@@ -3,7 +3,7 @@
   "appName": "PipQuest Editor",
   "webDir": "www",
   "ios": {
-    "contentInset": "always",
+    "contentInset": "never",
     "scrollEnabled": false,
     "backgroundColor": "#000000"
   }

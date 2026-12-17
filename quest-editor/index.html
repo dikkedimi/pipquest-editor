@@ -2,19 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PipQuest editor</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <style>
   /* colour themes (the phone's Pip-Boy green is the default; body.theme-* changes the set) */
+  /* --ink: text on bright fills. Map: the tiles go grey (brightness 0.6..1 stretched to 0..1) and are multiplied by
+     --tile-tint, so the map runs from black to slate green and the bright quest markers stand out. Plain CSS filters +
+     mix-blend-mode, because WebKit on iOS ignores SVG url() filters on the tile pane. */
   :root { --fg: #1aff80; --fg-mid: #00b85c; --fg-dim: #0a4a24; --bg: #001a0b; --glow: 26, 255, 128; --fg-soft: #0c8a4c;
-    --tile-filter: sepia(1) hue-rotate(70deg) saturate(3) brightness(0.45) contrast(1.3);
+    --ink: #001a0b;
+    --tile-filter: grayscale(1) brightness(0.625) contrast(4); --tile-tint: #007533;
     --ok-bg: #0a5c2a; --warn-bg: #7a3d00; --warn: #ffb060; }
-  body.theme-amber { --tile-filter: sepia(1) hue-rotate(-12deg) saturate(3) brightness(0.45) contrast(1.3); --fg: #ffb000; --fg-mid: #c68a00; --fg-dim: #4a3300; --bg: #140c00; --glow: 255, 176, 0; --fg-soft: #8a5f00;
+  body.theme-amber { --tile-filter: sepia(1) hue-rotate(-12deg) saturate(3) brightness(0.45) contrast(1.3); --fg: #ffb000; --fg-mid: #c68a00; --fg-dim: #4a3300; --bg: #140c00; --tile-tint: transparent; --ink: #140c00; --glow: 255, 176, 0; --fg-soft: #8a5f00;
     --ok-bg: #4a3300; --warn-bg: #6b2a00; --warn: #ffd080; }
-  body.theme-blue { --tile-filter: sepia(1) hue-rotate(160deg) saturate(2.5) brightness(0.45) contrast(1.3); --fg: #3fb8ff; --fg-mid: #1c86c0; --fg-dim: #0b3550; --bg: #02080f; --glow: 63, 184, 255; --fg-soft: #1d6a94;
+  body.theme-blue { --tile-filter: sepia(1) hue-rotate(160deg) saturate(2.5) brightness(0.45) contrast(1.3); --fg: #3fb8ff; --fg-mid: #1c86c0; --fg-dim: #0b3550; --bg: #02080f; --tile-tint: transparent; --ink: #02080f; --glow: 63, 184, 255; --fg-soft: #1d6a94;
     --ok-bg: #0b3550; --warn-bg: #5a3d00; --warn: #ffc860; }
-  body.theme-mono { --tile-filter: grayscale(1) brightness(0.5) contrast(1.2); --fg: #e6e6e6; --fg-mid: #a8a8a8; --fg-dim: #3a3a3a; --bg: #0d0d0d; --glow: 230, 230, 230; --fg-soft: #6e6e6e;
+  body.theme-mono { --tile-filter: grayscale(1) brightness(0.5) contrast(1.2); --fg: #e6e6e6; --fg-mid: #a8a8a8; --fg-dim: #3a3a3a; --bg: #0d0d0d; --tile-tint: transparent; --ink: #0d0d0d; --glow: 230, 230, 230; --fg-soft: #6e6e6e;
     --ok-bg: #3a3a3a; --warn-bg: #5a4a20; --warn: #ffd27a; }
   /* optional fields are dimmer; the required ones keep the full brightness */
   .missing { outline: 2px solid #c62828; outline-offset: 1px; }   /* a required field that is missing or wrong */
@@ -23,7 +27,10 @@
   body.pipboy #formBar #f_title, body.pipboy #form #f_lat, body.pipboy #form #f_lng, body.pipboy #form #f_diff,
   body.pipboy #form #f_terr, body.pipboy #form #f_code, body.pipboy #form #f_gate_geo, body.pipboy #form #f_gate_code { border-color: var(--fg); color: var(--fg); }
 
-  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; color: #111; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; color: #111; }
+  /* on a tablet the page runs under the status bar and home indicator: keep the content inside the safe area
+     (0 on desktop). The iPad app sets contentInset "never", so the page is exactly the screen. */
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   #topbar { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; padding: 6px 8px; border-bottom: 1px solid #ccc; }
   #topbar .group { width: auto; padding: 0; }
   /* a vertical line after Save file, like the one after the PIPQUEST title */
@@ -60,7 +67,7 @@
   #phoneSave.is-unsaved, #f_savesto.is-unsaved, #f_savequest.is-unsaved { background: #b71c1c; color: #fff; border: 1px solid #b71c1c; }
   #phoneSave.is-saved, #f_savesto.is-saved, #f_savequest.is-saved { background: #2e7d32; color: #fff; border: 1px solid #2e7d32; }
   body.pipboy #phoneSave.is-unsaved, body.pipboy #f_savesto.is-unsaved, body.pipboy #f_savequest.is-unsaved { background: #6b0000; color: #ff8080; border: 1px solid #ff4d4d; }
-  body.pipboy #phoneSave.is-saved, body.pipboy #f_savesto.is-saved, body.pipboy #f_savequest.is-saved { background: #0a5c2a; color: #1aff80; border: 1px solid #1aff80; }
+  body.pipboy #phoneSave.is-saved, body.pipboy #f_savesto.is-saved, body.pipboy #f_savequest.is-saved { background: var(--ok-bg); color: var(--fg); border: 1px solid var(--fg); }
   body.mapHidden #map, body.mapHidden #search, body.mapHidden #mapView, body.mapHidden #mapBar .muted { display: none; }
   #map { width: 100%; height: 150px; border-bottom: 1px solid #ccc; flex: none; }
   /* drag to resize the map (the form takes the rest); its height is kept in this browser */
@@ -124,7 +131,7 @@
   #phoneStatus { font-weight: 600; font-size: 13px; }
   #phoneStatus.good { color: #2e7d32; }
   #phoneStatus.bad { color: #c62828; }
-  body.pipboy #phoneStatus.good { color: #1aff80; }
+  body.pipboy #phoneStatus.good { color: var(--fg); }
   body.pipboy #phoneStatus.bad { color: #ff4d4d; }
   /* phone connection: a box at the left of the top bar, just below the coffee link, taken out of the centred row (the left column is 270px wide) */
   #phoneTop { position: relative; flex: none; width: 254px; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; border: 1px solid #ccc; font-size: 12px; line-height: 1.2; }
@@ -161,14 +168,14 @@
   body.pipboy #phone { border-color: var(--fg); }
   body.pipboy #side, body.pipboy #main { background: var(--bg); }
   body.pipboy #list div { border-bottom-color: var(--fg-dim); color: var(--fg); }
-  body.pipboy #list .storyHead { color: var(--fg-mid); letter-spacing: 1px; padding: 10px 8px 4px; border-bottom: 1px solid var(--fg); }
+  body.pipboy #list .storyHead { background: rgba(var(--glow), 0.07); color: var(--fg-mid); letter-spacing: 1px; padding: 10px 8px 4px; border-bottom: 1px solid var(--fg); }
   body.pipboy #list div.inStory { padding-left: 22px; }
   body.pipboy #list div:hover { background: #00331a; }
-  body.pipboy #list div.sel { background: var(--fg-mid); color: var(--bg); }
+  body.pipboy #list div.sel { background: var(--fg-mid); color: var(--ink); }
   body.pipboy input, body.pipboy select, body.pipboy textarea {
     background: var(--bg); color: var(--fg); border: 1px solid var(--fg); }
   body.pipboy button { background: transparent; color: var(--fg); border: 1px solid var(--fg); cursor: pointer; }
-  body.pipboy button:hover { background: var(--fg); color: var(--bg); }
+  body.pipboy button:hover { background: var(--fg); color: var(--ink); }
   body.pipboy .muted, body.pipboy label { color: var(--fg); }
   body.pipboy .muted { color: var(--fg-mid); }
   body.pipboy .msg.ok { background: #00331a; color: var(--fg); }
@@ -182,6 +189,10 @@
   body.pipboy #results div { border-bottom-color: var(--fg-dim); }
   body.pipboy #results div:hover { background: #00331a; }
   body.pipboy .leaflet-tile-pane { filter: var(--tile-filter); }
+  /* the tint layer: a pane just above the tiles, multiplied onto them (moved along with the map in JS) */
+  .leaflet-tint-pane { z-index: 250; pointer-events: none; mix-blend-mode: multiply; }   /* the pane blends, not the block: the pane is its own layer */
+  .leaflet-tint-pane div { position: absolute; display: none; }
+  body.pipboy .leaflet-tint-pane div { display: block; background: var(--tile-tint, transparent); }
   body.pipboy .leaflet-container { background: var(--bg); }
   /* Full Pip-Boy look: the phone's Monofonto font, phosphor glow, bracketed buttons, scanlines. */
   @font-face { font-family: "Monofonto"; src: url("/fonts/Monofonto.ttf") format("truetype"); }
@@ -204,7 +215,7 @@
   #gate input { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); font: inherit; font-size: 22px;
     width: 180px; text-align: center; letter-spacing: 6px; padding: 6px; }
   #gate button { background: transparent; color: var(--fg); border: 1px solid var(--fg); font: inherit; padding: 6px 14px; cursor: pointer; }
-  #gate button:hover { background: var(--fg); color: var(--bg); }
+  #gate button:hover { background: var(--fg); color: var(--ink); }
   body.gated #topbar, body.gated #wrap { display: none; }
   #player { position: absolute; top: 6px; right: 12px; text-align: right; z-index: 5; font-size: 14px; line-height: 1.3; }
   #player .plabel { font-size: 11px; letter-spacing: 1px; color: #555; }
@@ -251,7 +262,9 @@
   #projName { font-size: 24px; font-weight: 700; line-height: 1.15; cursor: pointer; background: #000; color: #fff;
     padding: 3px 12px; border-radius: 3px; }
   #projName:hover { text-decoration: underline; }
-  .doneMark { box-sizing: border-box; width: 18px; height: 18px; border: 2px solid var(--fg); border-radius: 50%; background: var(--fg-mid); color: var(--bg); font-size: 11px; font-weight: 900; line-height: 14px; text-align: center; }
+  .questIcon { background: none; border: 0; }
+  .questIcon svg { display: block; overflow: visible; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 1px #000); }
+  .doneMark { box-sizing: border-box; width: 18px; height: 18px; border: 2px solid var(--fg); border-radius: 50%; background: var(--fg-mid); color: var(--ink); font-size: 11px; font-weight: 900; line-height: 14px; text-align: center; }
   body.pipboy .projLabel { color: var(--fg-mid); }
   body.pipboy #projName { color: var(--fg); text-shadow: 0 0 8px rgba(var(--glow), 0.8); }
   /* sidebar: buttons centred in each group; Delete is a small red button on its own row */
@@ -273,12 +286,12 @@
   #side .storyHead > select { flex: 1; min-width: 0; }
   #storyCurrent { line-height: 1.45; overflow-wrap: anywhere; }
   /* "This quest:" on the selected row: dark, so it reads on the highlight */
-  body #list div.sel > .muted, body.pipboy #list div.sel > .muted { color: var(--bg); font-weight: 600; }
+  body #list div.sel > .muted, body.pipboy #list div.sel > .muted { color: var(--ink); font-weight: 600; }
   /* New / Load / Save / Rename: a 2 x 2 grid, centred */
   #side .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; justify-items: stretch; }
   button.dangerSmall, body button.dangerSmall { background: #b71c1c; color: #fff; border: 1px solid #b71c1c; font-size: 11px; padding: 2px 8px; }
   body.pipboy #side button.dangerSmall { background: #6b0000; color: #ff8080; border: 1px solid #ff4d4d; font-size: 11px; padding: 2px 8px; }
-  body.pipboy #side button.dangerSmall:hover { background: #ff4d4d; color: var(--bg); }
+  body.pipboy #side button.dangerSmall:hover { background: #ff4d4d; color: var(--ink); }
   /* Connect (laptop app only) and Sync share one row in the phone panel */
   body:not(.laptop) #appConnect { display: none; }
 </style>
@@ -417,6 +430,17 @@ let selected = null;   // index into quests
 let packName = "";      // the active pack (the one being edited)
 let projectName = "";   // the project's own name: kept when packs are switched, renamed or added
 const map = L.map("map").setView([53.2194, 6.5665], 15);
+// Map tint (see --tile-tint): one coloured block in its own pane above the tiles, kept over the visible map
+// (with a margin, so dragging never shows an edge).
+const tintBox = L.DomUtil.create("div", "", map.createPane("tint"));
+function placeTint() {
+  const size = map.getSize(), m = Math.max(size.x, size.y);
+  L.DomUtil.setPosition(tintBox, map.containerPointToLayerPoint([-m, -m]));
+  tintBox.style.width = size.x + 2 * m + "px";
+  tintBox.style.height = size.y + 2 * m + "px";
+}
+map.on("move zoomend viewreset resize", placeTint);
+placeTint();
 // Map styles. PDOK maps cover only the Netherlands (its tiles are blank across the border), so each style that uses
 // PDOK has a worldwide map underneath it. The PDOK aerial photos are opaque outside the Netherlands, so the satellite
 // style uses Esri's worldwide imagery alone.
@@ -906,7 +930,7 @@ function frameView() {
 // Marker colours: the theme on the phone look; the plain greens on the light page.
 function markerColor(selectedMarker, stroke) {
   if (!document.body.classList.contains("pipboy")) return stroke ? (selectedMarker ? "#1b5e20" : "#2e7d32") : "#66bb6a";
-  return themeVar(stroke && selectedMarker ? "--fg" : "--fg-mid");
+  return themeVar(stroke ? "--fg" : "--fg-mid");
 }
 // The phone's quests (GET /api/overview): completion, and the SHARED quests of other players (read-only here).
 let overview = [];
@@ -914,6 +938,20 @@ async function fetchOverview() {
   try { overview = await (await phoneFetch("/api/overview")).json(); } catch (err) { overview = []; }
   renderMarkers();
   updateSyncInfo();
+}
+// Quest marker: the phone's shield (pipdroid QuestMarkerIcon) with its point on the quest spot and a dark halo, so it
+// stands out on the green map. scale 1 = 16 px wide; the selected quest is bigger and on top.
+function questIcon(fill, scale, selectedMarker) {
+  const w = 16 * scale, side = w, point = 0.77 * w, notch = 0.26 * w, pad = 3, sw = selectedMarker ? 2 : 0;
+  const W = w + 2 * pad, H = pad + side + point + 1;
+  const d = "M" + pad + " " + pad + " L" + (pad + w / 2) + " " + (pad + notch) + " L" + (pad + w) + " " + pad +
+    " L" + (pad + w) + " " + (pad + side) + " L" + (pad + w / 2) + " " + (pad + side + point) + " L" + pad + " " + (pad + side) + " Z";
+  const stroke = selectedMarker ? " stroke=\"" + (document.body.classList.contains("pipboy") ? themeVar("--ink") : "#fff") + "\" stroke-width=\"" + sw + "\" stroke-linejoin=\"round\"" : "";
+  return L.divIcon({
+    className: "questIcon",
+    html: "<svg width=\"" + W + "\" height=\"" + H + "\" viewBox=\"0 0 " + W + " " + H + "\"><path d=\"" + d + "\" fill=\"" + fill + "\"" + stroke + "/></svg>",
+    iconSize: [W, H], iconAnchor: [W / 2, pad + side + point], tooltipAnchor: [0, -(side + point) / 2]
+  });
 }
 const isSharedGroup = (g) => String(g || "").toUpperCase().startsWith("SHARED");
 function renderMarkers() {
@@ -923,9 +961,10 @@ function renderMarkers() {
     const tip = esc((q.title || q.id) + (pack !== packName ? " (" + (pack || "untitled") + ")" : ""));
     const m = doneOnPhone.has(q.id)
       ? L.marker([q.lat, q.lng], { icon: L.divIcon({ className: "doneIcon", html: "<div class=\"doneMark\">&#10003;</div>", iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(markers)
-      : L.circleMarker([q.lat, q.lng], {
-          radius: 8, color: markerColor(i === selected && pack === packName, true), fillColor: markerColor(false, false), fillOpacity: 0.8
-        }).addTo(markers);
+      : (() => {
+          const sel = i === selected && pack === packName;
+          return L.marker([q.lat, q.lng], { icon: questIcon(markerColor(sel, true), sel ? 1.4 : 1, sel), zIndexOffset: sel ? 1000 : 0 }).addTo(markers);
+        })();
     m.bindTooltip(tip);
     m.on("click", (ev) => {   // don't let the map click move the quest
       L.DomEvent.stopPropagation(ev);
@@ -941,10 +980,10 @@ function renderMarkers() {
         L.marker([o.lat, o.lng], { icon: L.divIcon({ className: "doneIcon", html: "<div class=\"doneMark\">&#10003;</div>", iconSize: [18, 18], iconAnchor: [9, 9] }) })
           .addTo(markers).bindTooltip(esc(o.title) + (isSharedGroup(o.group) ? " (shared)" : " (on phone)"));
       } else if (isSharedGroup(o.group)) {
-        L.circleMarker([o.lat, o.lng], { radius: 6, color: "#777", fillColor: "#999", fillOpacity: 0.8 })
+        L.marker([o.lat, o.lng], { icon: questIcon("#999", 0.8, false) })
           .addTo(markers).bindTooltip(esc(o.title) + " (shared)");
       } else if (o.group === "MY QUESTS") {
-        L.circleMarker([o.lat, o.lng], { radius: 6, color: markerColor(false, true), fillColor: markerColor(false, false), fillOpacity: 0.8 })
+        L.marker([o.lat, o.lng], { icon: questIcon(markerColor(false, true), 0.8, false) })
           .addTo(markers).bindTooltip(esc(o.title) + " (on phone)");
       }
     });
