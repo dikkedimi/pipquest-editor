@@ -12,7 +12,7 @@ Web Based Editor for quest packs PipDroid MKII
 - `quest-editor-ipad/` is the iPad app (Capacitor, iPadOS 16+): the same page, with phone sync done natively and exports
   through the Share sheet. `npm install`, then `npm run open` opens Xcode (pick your team under Signing, then Run).
 
-![The PipQuest editor (Mac app): a storyline on the satellite map, with its route panel](docs/images/editor-mac.png)
+![The PipQuest Editor 0.9.1 (Mac app), connected to a phone: the Groningen top places storyline on the satellite map, with its route panel. Address, IDs and callsign blurred.](docs/images/editor-mac.png)
 
   
 ## Functionality
