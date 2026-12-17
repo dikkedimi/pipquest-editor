@@ -93,6 +93,8 @@
   /* two columns: corresponding fields stack inside one column; the time window is a box in the right column */
   #form { display: flex; align-items: flex-start; gap: 18px; }
   #form .fcol { flex: 1 1 0; min-width: 0; }
+  #form { flex-wrap: wrap; }
+  #form > .msg { flex: 0 0 100%; margin-top: 0; }   /* the check message takes its own full-width row, so it cannot push the form sideways */
   #form .wdRow { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   #form .winBox { background: #f1f4f6; padding: 8px 10px; margin-top: 12px; border-radius: 6px; }
   body.pipboy #form .winBox { background: rgba(var(--glow), 0.07); border: 1px solid var(--fg-dim); }
