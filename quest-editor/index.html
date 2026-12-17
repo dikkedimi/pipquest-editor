@@ -194,6 +194,11 @@
   .leaflet-tint-pane div { position: absolute; display: none; }
   body.pipboy .leaflet-tint-pane div { display: block; background: var(--tile-tint, transparent); }
   body.pipboy .leaflet-container { background: var(--bg); }
+  .locateBtn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; padding: 0; margin: 0; background: #fff; color: #222; cursor: pointer; }
+  body.pipboy .locateBtn { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); }
+  body.pipboy .locateBtn.on { background: var(--fg); color: var(--bg); }
+  body.pipboy .locateBtn:hover { background: var(--bg); color: var(--fg); }   /* a tap leaves :hover on iOS: only the on/off state may be highlighted */
+  body.pipboy .locateBtn.on:hover { background: var(--fg); color: var(--bg); }
   /* Full Pip-Boy look: the phone's Monofonto font, phosphor glow, bracketed buttons, scanlines. */
   @font-face { font-family: "Monofonto"; src: url("/fonts/Monofonto.ttf") format("truetype"); }
   body.pipboy, body.pipboy input, body.pipboy select, body.pipboy button, body.pipboy #list div {
@@ -448,6 +453,54 @@ function placeTint() {
 }
 map.on("move zoomend viewreset resize", placeTint);
 placeTint();
+// Live location (iPad app only: window.pdApp.locate). A button in the map's top right turns it on and off; the
+// app's location service calls window.__pdLocation with each fix and the position is drawn as a dot.
+let youLayer = null, locating = false, firstFix = true;
+if (window.pdApp && window.pdApp.locate) {
+  const LocateControl = L.Control.extend({
+    options: { position: "topright" },
+    onAdd() {
+      const btn = L.DomUtil.create("button", "locateBtn leaflet-bar");
+      btn.type = "button"; btn.title = "Show my location";
+      btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+        '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>';
+      L.DomEvent.disableClickPropagation(btn);
+      L.DomEvent.on(btn, "click", () => toggleLocate(btn));
+      return btn;
+    }
+  });
+  map.addControl(new LocateControl());
+}
+function stopLocate(btn) {
+  locating = false;
+  if (btn) btn.classList.remove("on");
+  if (window.pdApp) window.pdApp.locate(false).catch(() => {});
+  if (youLayer) { youLayer.remove(); youLayer = null; }
+}
+function toggleLocate(btn) {
+  if (locating) { stopLocate(btn); return; }
+  locating = true; firstFix = true; btn.classList.add("on");
+  window.pdApp.locate(true).then((r) => {
+    if (r && r.ok) return;
+    stopLocate(btn);
+    setStatus(r && r.error ? r.error : "Location is not available.");
+  }).catch(() => stopLocate(btn));
+}
+window.__pdLocation = function (fix) {
+  if (!locating) return;
+  if (!fix || fix.error) {
+    const btn = document.querySelector(".locateBtn");
+    stopLocate(btn);
+    setStatus(fix && fix.error ? fix.error : "Location is not available.");
+    return;
+  }
+  const ll = L.latLng(fix.lat, fix.lng);
+  if (!youLayer) youLayer = L.layerGroup().addTo(map);
+  youLayer.clearLayers();
+  L.circle(ll, { radius: fix.accuracy || 0, weight: 1, color: "#4fc3f7", fillOpacity: 0.08, interactive: false }).addTo(youLayer);
+  L.circleMarker(ll, { radius: 7, color: "#ffffff", weight: 2, fillColor: "#1e88e5", fillOpacity: 1, interactive: false }).addTo(youLayer);
+  if (firstFix) { map.setView(ll, Math.max(map.getZoom(), 16)); firstFix = false; }
+};
 // Map styles. PDOK maps cover only the Netherlands (its tiles are blank across the border), so each style that uses
 // PDOK has a worldwide map underneath it. The PDOK aerial photos are opaque outside the Netherlands, so the satellite
 // style uses Esri's worldwide imagery alone.
@@ -1253,7 +1306,7 @@ function noteRecentSpot(lat, lng) {
 function showRecentSpot() {
   const b = $("recentSpot"), spot = JSON.parse(localStorage.getItem("pdRecentSpot") || "null");
   b.hidden = !spot;
-  if (spot) { b.textContent = "\u21BA " + spot.lat.toFixed(5) + ", " + spot.lng.toFixed(5); b.dataset.lat = spot.lat; b.dataset.lng = spot.lng; }
+  if (spot) { b.textContent = "\u21BA " + spot.lat.toFixed(2) + ", " + spot.lng.toFixed(2); b.dataset.lat = spot.lat; b.dataset.lng = spot.lng; }   // button: two decimals; the full values stay in dataset
 }
 $("recentSpot").onclick = () => map.setView([Number($("recentSpot").dataset.lat), Number($("recentSpot").dataset.lng)], 18);
 map.on("dblclick", (e) => {
@@ -1469,11 +1522,19 @@ function saveWaterCache() { clearTimeout(waterSaveTimer); waterSaveTimer = setTi
 // Elevation lookups sent today (UTC), so the route panel can show how much of the free service is used.
 const ELEV_COUNT_KEY = "pipquest-elevation-count";
 const utcDay = () => new Date().toISOString().slice(0, 10);
-function elevCountToday() {
-  try { const c = JSON.parse(localStorage.getItem(ELEV_COUNT_KEY) || "{}"); return c.day === utcDay() ? c.n : 0; } catch (e) { return 0; }
+// The free elevation service allows under 10,000 calls a day, 5,000 an hour and 600 a minute per IP address, and the
+// address is shared with every device on the network. The editor counts its own calls per UTC day and stops at
+// ELEV_CALL_CAP, well below that; a "daily limit" answer from the service blocks it until the reset.
+const ELEV_CALL_CAP = 1000;
+function elevUsageToday() {
+  try {
+    const c = JSON.parse(localStorage.getItem(ELEV_COUNT_KEY) || "{}");
+    return c.day === utcDay() ? { calls: c.calls || 0, points: c.points || 0 } : { calls: 0, points: 0 };
+  } catch (e) { return { calls: 0, points: 0 }; }
 }
-function countElevRequests(n) {
-  try { localStorage.setItem(ELEV_COUNT_KEY, JSON.stringify({ day: utcDay(), n: elevCountToday() + n })); } catch (e) { /* ignored */ }
+function countElevCall(points) {
+  const u = elevUsageToday();
+  try { localStorage.setItem(ELEV_COUNT_KEY, JSON.stringify({ day: utcDay(), calls: u.calls + 1, points: u.points + points })); } catch (e) { /* ignored */ }
 }
 
 function haversine(a, b) {
@@ -1485,6 +1546,17 @@ function haversine(a, b) {
 
 // Elevation of a spot does not change, so every value is kept (in memory and in this browser's storage). A route is
 // then only looked up for spots the service has not answered yet: the free service rate-limits repeated requests.
+// The apps send elevation requests through window.pdApp.request, so the native layer makes the call (the iPad app
+// trusts that service's certificate chain there, where its own browser does not). The browser uses fetch.
+async function apiFetch(url) {
+  if (window.pdApp && window.pdApp.request) {
+    const res = await window.pdApp.request(url, {});
+    if (res.status === 0) throw new TypeError("Failed to fetch");
+    return { status: res.status, ok: res.status >= 200 && res.status < 300, headers: { get: () => null },
+      text: async () => res.body, json: async () => JSON.parse(res.body) };
+  }
+  return fetch(url, { signal: AbortSignal.timeout(20000) });
+}
 const ELEV_STORE_KEY = "pipquest-elevation-v1";
 const elevCache = (() => {
   try { return new Map(Object.entries(JSON.parse(localStorage.getItem(ELEV_STORE_KEY) || "{}"))); } catch (e) { return new Map(); }
@@ -1502,35 +1574,47 @@ const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 // Once the service says its daily limit is used up, no more requests until it resets (midnight UTC): refused
 // requests may still count, so the app does not send them.
 const ELEV_BLOCK_KEY = "pipquest-elevation-blocked-until";
-const ELEV_DAILY_MSG = "the elevation service's daily limit is reached; it resets at midnight UTC (spots already looked up are kept)";
 function elevBlockedUntil() { return Number(localStorage.getItem(ELEV_BLOCK_KEY)) || 0; }
-function blockElevationUntilReset() {
-  const next = new Date();
-  next.setUTCHours(24, 0, 0, 0);
-  localStorage.setItem(ELEV_BLOCK_KEY, String(next.getTime()));
+function nextUtcMidnight() { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.getTime(); }
+const clockOf = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function blockElevationUntilReset() { localStorage.setItem(ELEV_BLOCK_KEY, String(nextUtcMidnight())); }
+function elevBlockedMsg() {
+  return "the elevation service's daily limit is reached; it is available again at " + clockOf(elevBlockedUntil()) +
+    " (your time). Spots already looked up are kept.";
+}
+function elevCapMsg() {
+  return "the editor's daily cap of " + ELEV_CALL_CAP + " elevation calls is reached; it is available again at " +
+    clockOf(nextUtcMidnight()) + " (your time). Spots already looked up are kept.";
+}
+// The line in the route panel: what has been used today and when it is available again.
+function elevStatusLine() {
+  if (Date.now() < elevBlockedUntil()) return "Elevation: blocked by the service's daily limit until " + clockOf(elevBlockedUntil()) + " (your time).";
+  const u = elevUsageToday();
+  return "Elevation today: " + u.calls + " of " + ELEV_CALL_CAP + " calls (the service allows 10,000 a day, shared with this network). Available again at " + clockOf(nextUtcMidnight()) + ".";
 }
 
 // Elevation for many points: only the ones not known yet, 100 per request, one request at a time.
 async function elevationsFor(points) {
   const missing = [...new Set(points.map(elevKey))].filter((k) => !elevCache.has(k));
-  if (missing.length && Date.now() < elevBlockedUntil()) throw new Error(ELEV_DAILY_MSG);
+  if (missing.length && Date.now() < elevBlockedUntil()) throw new Error(elevBlockedMsg());
   for (let i = 0; i < missing.length; i += 100) {
+    if (elevUsageToday().calls >= ELEV_CALL_CAP) throw new Error(elevCapMsg());
     const keys = missing.slice(i, i + 100);
     const url = ELEVATION_URL + "?latitude=" + keys.map((k) => k.split(",")[0]).join(",") +
       "&longitude=" + keys.map((k) => k.split(",")[1]).join(",");
     let r = null;
     for (let attempt = 0; attempt < 4; attempt++) {   // rate-limited: wait longer each time, then retry
-      r = await fetch(url, { signal: AbortSignal.timeout(20000) });
+      r = await apiFetch(url);
       if (r.status !== 429) break;
       const why = await r.text();
-      if (/daily/i.test(why)) { blockElevationUntilReset(); throw new Error(ELEV_DAILY_MSG); }
+      if (/daily/i.test(why)) { blockElevationUntilReset(); throw new Error(elevBlockedMsg()); }
       if (attempt < 3) await sleep((Number(r.headers.get("Retry-After")) || 10 * (attempt + 1)) * 1000);
     }
     if (r.status === 429) throw new Error("the elevation service is busy (429): try again in a few minutes");
     if (!r.ok) throw new Error("elevation service " + r.status);
     const values = (await r.json()).elevation;
     keys.forEach((k, j) => elevCache.set(k, values[j]));
-    countElevRequests(keys.length);
+    countElevCall(keys.length);
     saveElevCache();
     if (i + 100 < missing.length) await sleep(400);   // do not burst
   }
@@ -1843,7 +1927,7 @@ function renderRouteNow() {
       '<div>Water crossed: ' + (r.waterCount === null ? "not checked (route too large)" :
         r.waterCount + (r.waterNames.length ? " (" + esc(r.waterNames.join(", ")) + ")" : "")) + '</div>' +
       (r.waterCapped ? '<div class="msg err">Water: the map service returned its 1000-area limit; some water may be missing.</div>' : "") +
-      '<div class="muted">Elevation points requested today (UTC): ' + elevCountToday() + '</div>' +
+      '<div class="muted">' + esc(elevStatusLine()) + '</div>' +
       '<div id="measureNote" class="muted">' + esc(measureText) + '</div>' +
       (r.elevError ? "" : profileSvg(r.profile, r.stops)) +
       table(r.journeys.map((l) => ({ m: l.m, elev: r.elevError ? "-" : "+" + Math.round(l.gain) + " / -" + Math.round(l.loss) + " m",

@@ -1,0 +1,247 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1B1000000000000000000021 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B1000000000000000000011 /* AppDelegate.swift */; };
+		1B1000000000000000000023 /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B1000000000000000000013 /* ViewController.swift */; };
+		1B1000000000000000000024 /* PhoneBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B1000000000000000000014 /* PhoneBridge.swift */; };
+		1B1000000000000000000025 /* WWWSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B1000000000000000000015 /* WWWSchemeHandler.swift */; };
+		1B1000000000000000000027 /* HostTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B1000000000000000000018 /* HostTrust.swift */; };
+		1B1000000000000000000026 /* www in Resources */ = {isa = PBXBuildFile; fileRef = 1B1000000000000000000016 /* www */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1B1000000000000000000011 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		1B1000000000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1B1000000000000000000013 /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
+		1B1000000000000000000014 /* PhoneBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneBridge.swift; sourceTree = "<group>"; };
+		1B1000000000000000000015 /* WWWSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WWWSchemeHandler.swift; sourceTree = "<group>"; };
+		1B1000000000000000000016 /* www */ = {isa = PBXFileReference; lastKnownFileType = folder; path = www; sourceTree = "<group>"; };
+		1B1000000000000000000018 /* HostTrust.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTrust.swift; sourceTree = "<group>"; };
+		1B1000000000000000000017 /* PipQuestEditor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PipQuestEditor.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1B1000000000000000000033 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1B1000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				1B1000000000000000000003 /* PipQuestIOS12 */,
+				1B1000000000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		1B1000000000000000000003 /* PipQuestIOS12 */ = {
+			isa = PBXGroup;
+			children = (
+				1B1000000000000000000011 /* AppDelegate.swift */,
+				1B1000000000000000000013 /* ViewController.swift */,
+				1B1000000000000000000014 /* PhoneBridge.swift */,
+				1B1000000000000000000015 /* WWWSchemeHandler.swift */,
+				1B1000000000000000000018 /* HostTrust.swift */,
+				1B1000000000000000000016 /* www */,
+				1B1000000000000000000012 /* Info.plist */,
+			);
+			path = PipQuestIOS12;
+			sourceTree = "<group>";
+		};
+		1B1000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1B1000000000000000000017 /* PipQuestEditor.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1B1000000000000000000031 /* PipQuestEditor */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1B1000000000000000000042 /* Build configuration list for PBXNativeTarget "PipQuestEditor" */;
+			buildPhases = (
+				1B1000000000000000000032 /* Sources */,
+				1B1000000000000000000033 /* Frameworks */,
+				1B1000000000000000000034 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PipQuestEditor;
+			productName = PipQuestEditor;
+			productReference = 1B1000000000000000000017 /* PipQuestEditor.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1B1000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1420;
+				TargetAttributes = {
+					1B1000000000000000000031 = {
+						CreatedOnToolsVersion = 14.2;
+					};
+				};
+			};
+			buildConfigurationList = 1B1000000000000000000041 /* Build configuration list for PBXProject "PipQuestIOS12" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 1B1000000000000000000002;
+			productRefGroup = 1B1000000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1B1000000000000000000031 /* PipQuestEditor */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1B1000000000000000000034 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B1000000000000000000026 /* www in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1B1000000000000000000032 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B1000000000000000000021 /* AppDelegate.swift in Sources */,
+				1B1000000000000000000023 /* ViewController.swift in Sources */,
+				1B1000000000000000000024 /* PhoneBridge.swift in Sources */,
+				1B1000000000000000000025 /* WWWSchemeHandler.swift in Sources */,
+				1B1000000000000000000027 /* HostTrust.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1B1000000000000000000043 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		1B1000000000000000000044 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		1B1000000000000000000045 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = PipQuestIOS12/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.9.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.pipquest.editor.ios12;
+				PRODUCT_NAME = PipQuestEditor;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1B1000000000000000000046 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = PipQuestIOS12/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.9.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.pipquest.editor.ios12;
+				PRODUCT_NAME = PipQuestEditor;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1B1000000000000000000041 /* Build configuration list for PBXProject "PipQuestIOS12" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1B1000000000000000000043 /* Debug */,
+				1B1000000000000000000044 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1B1000000000000000000042 /* Build configuration list for PBXNativeTarget "PipQuestEditor" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1B1000000000000000000045 /* Debug */,
+				1B1000000000000000000046 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 1B1000000000000000000001 /* Project object */;
+}
