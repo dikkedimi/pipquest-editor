@@ -37,7 +37,7 @@
   #wrap { display: flex; flex: 1; min-height: 0; width: 100%; }
   #side { width: 270px; border-right: 1px solid #ccc; display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
   #side .bar { padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #ccc; }
-  #list { overflow-y: auto; flex: none; height: 240px; }   /* always room for the quest sequence */
+  #list { overflow-y: auto; flex: 1 0 240px; min-height: 240px; }   /* fills the column; at least 240px so the quest sequence always has room */
   #list .storyHead { font-weight: 600; padding: 8px 8px 2px; background: #f4f8f4; }
   #list div { padding: 6px 8px; cursor: pointer; border-bottom: 1px solid #eee; }
   #list div.sel { background: #e6f2e6; }
