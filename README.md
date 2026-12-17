@@ -9,6 +9,9 @@ Web Based Editor for quest packs PipDroid MKII
 -  `quest-editor/` — the editor page (one HTML file). Opens in a browser; with the laptop app it also talks to
   the phone's sync service (phone app: NOTES > Privacy > PIPQUEST EDITOR SYNC).
 - `quest-editor-app/` is an Electron app. 
+- `quest-editor-legacy/` is the editor page for old iPads and browsers (Safari 12, iOS 12, e.g. the first iPad Air):
+  `npm install`, then `npm run serve` and open the address it prints in Safari. No phone sync (a browser cannot
+  reach the phone); editing, the map, and opening and saving files work. Exports open in a new tab: Share > Save to Files.
 - `quest-editor-ipad/` is the iPad app (Capacitor, iPadOS 16+): the same page, with phone sync done natively and exports
   through the Share sheet. `npm install`, then `npm run open` opens Xcode (pick your team under Signing, then Run).
 

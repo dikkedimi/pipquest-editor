@@ -1,0 +1,13 @@
+{
+  "name": "pipquest-editor-legacy",
+  "version": "0.9.1",
+  "description": "The editor page for old browsers (Safari 12 / iOS 12): same page, script lowered to ES2017, small polyfills. No phone sync.",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.js",
+    "serve": "node scripts/build.js && node scripts/serve.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
