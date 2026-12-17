@@ -273,6 +273,11 @@
   /* the pack block is compact: no padding between its Import/Export row and its status line */
   #side .packHead, #side .group:has(> #packState) { padding: 0; }
   #side #packState { font-size: 11px; line-height: 1.2; }
+  /* packs that changed on the phone since this editor last synced or loaded them */
+  #phoneNews { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
+  #phoneNews .newsRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; line-height: 1.25; }
+  #phoneNews .newsRow span { flex: 1 1 100%; color: var(--warn, #b26a00); }
+  #phoneNews .newsRow button { flex: 1 1 0; min-width: 0; }
   #storyCurrent { font-size: 11px; line-height: 1.2; }   /* storyline info: one smaller line */
   #side .checkRow { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; justify-content: center; width: 100%; padding: 4px 0; }
   #side label.check { font-size: 10px; white-space: nowrap; }
@@ -347,11 +352,13 @@
       <button id="export" type="button">Export</button>
     </div>
     <div class="group" style="width:100%"><span id="packState" class="muted" style="width:100%"></span></div>
-    <div class="group" style="width:100%"><select id="phonePack" style="width:100%" title="The packs of this project; packs marked (on phone) load from the phone when chosen"></select></div>
+    <div class="group" style="width:100%"><select id="phonePack" style="width:100%" title="The packs of this project; packs marked (on phone) load from the phone when chosen (your own packs only)"></select></div>
+    <div id="phoneNews" hidden></div>
     <div class="grid2">
       <button id="packNew" type="button">New</button>
       <button id="phoneSave" type="button">Save</button>
       <button id="phoneRename" type="button">Rename</button>
+      <button id="phoneGet" type="button" title="Replace this pack with the phone's version (your own packs only). Undo brings the editor's version back.">Get from phone</button>
       <button id="phoneUndo" type="button" hidden>Undo</button>
     </div>
     <div class="checkRow">
@@ -752,12 +759,14 @@ function toEntry(q) {
 // Autosave in this browser's local storage (survives closing the browser). Plain codes are never stored: only hashes.
 const STORE_KEY = "pipquest-editor-v1";
 // the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories} (declared before any startup code reads it)
+let phoneSeen = {};   // pack name -> { phone, editor }: content prints at the last sync or load (see checkPhoneVersions)
+let phoneNews = [];   // [{ name, local, phone }]: packs whose phone version changed since; local = changed here too
 let projectPacks = {};   // the packs that are not active: name -> {quests, storyNames, synced, saved, savedStories, notes}
 let packMeta = { sig: "", authorId: "", authorName: "", published: false, testing: false, key: "", fp: "", signedContent: null };   // the active pack's signing state
 let packNotes = null;   // the active pack's notes: the pack's "notes" key (an array of strings), kept on import and export
 function projectData() {
   return { project: 1, title: projectName, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
-    packs: projectPacks, pendingPackRenames, pendingPackRemovals, notes: packNotes, meta: packMeta,
+    packs: projectPacks, pendingPackRenames, pendingPackRemovals, notes: packNotes, meta: packMeta, phoneSeen,
     quests: quests.map(({ code, ...q }) => q),   // code omitted on purpose
     elevations: Object.fromEntries(elevCache) };   // elevation of each spot looked up so far: the project keeps them
 }
@@ -812,6 +821,7 @@ function applyProjectData(d) {
   savedStories = d.savedStories && typeof d.savedStories === "object" ? d.savedStories : {};
   pendingPackRenames = Array.isArray(d.pendingPackRenames) ? d.pendingPackRenames : [];
   pendingPackRemovals = Array.isArray(d.pendingPackRemovals) ? d.pendingPackRemovals : [];
+  phoneSeen = d.phoneSeen && typeof d.phoneSeen === "object" ? d.phoneSeen : {};
   selected = Number.isInteger(d.selected) && d.selected < quests.length ? d.selected : (quests.length ? 0 : null);
 }
 function loadAutosave() {
@@ -874,9 +884,6 @@ function renderList() {
     if (loose.length) html += `<div class="storyHead">NO STORYLINE</div>` + loose.map(([q, i]) => row(q, i)).join("");
   }
   $("list").innerHTML = html || '<div class="muted" style="padding:8px">No quests yet. Use New quest or Import pack.</div>';
-  // A second click on the same quest within half a second opens the editor (the list is redrawn on every click,
-  // so a native dblclick event would not reach the same element).
-  let lastRow = { i: -1, t: 0 };
   let dragQ = null;   // the quest being dragged in the storyline list
   $("list").querySelectorAll("div[data-i]").forEach((el) => {
     const q = quests[Number(el.dataset.i)];
@@ -891,13 +898,8 @@ function renderList() {
     };
     el.ondragend = () => { dragQ = null; };
   });
-  $("list").querySelectorAll("div[data-i]").forEach((el) => el.onclick = () => {
-    const i = Number(el.dataset.i), now = Date.now();
-    const double = lastRow.i === i && now - lastRow.t < 500;
-    lastRow = { i, t: now };
-    select(i);
-    if (double) openEditor();
-  });
+  // a tap selects, a double tap zooms the map in on the quest (tapQuest)
+  $("list").querySelectorAll("div[data-i]").forEach((el) => el.onclick = () => tapQuest(Number(el.dataset.i), packName + "/" + el.dataset.i));
 }
 
 // ---- markers ----
@@ -969,7 +971,7 @@ function renderMarkers() {
     m.on("click", (ev) => {   // don't let the map click move the quest
       L.DomEvent.stopPropagation(ev);
       if (pack !== packName) switchPack(pack);
-      select(i);
+      tapQuest(i, pack + "/" + i);
     });
   });
   // Quests on the phone that are not in this project: other players' (SHARED, grey) and the phone's own (theme).
@@ -1184,11 +1186,6 @@ async function rehash() {
 }
 
 // Shows the editor (the form, if hidden) and puts the cursor in the title of the selected quest.
-function openEditor() {
-  setFormHidden(false);
-  $("form").scrollTop = 0;
-  $("f_title").focus();
-}
 // The required fields that are missing or wrong (the same rules as problems()): outlined in the form.
 function missingFields(q) {
   const f = [];
@@ -1218,17 +1215,26 @@ function refreshProblems() {
   if (box) { box.className = "msg " + (probs.length ? "err" : "ok"); box.innerHTML = probs.length ? probs.map(esc).join("<br>") : "Ready to export."; }
 }
 
-function select(i) {
-  // editing one quest: the map shows it (the selected-quest view)
-  mapView = "quest";
-  $("mapView").value = "quest";
-  document.body.classList.remove("formHidden");   // choosing or creating a quest shows the form (not saved: hidden again on load)
-  map.invalidateSize();   // the form takes the map's room (map is 150 px high): re-read its size before panning
-  $("toggleForm").textContent = "Hide editor";
+// Selecting a quest (a tap in the list or on the map) keeps the map view, its position and zoom, and the form as it is.
+// edit: a new quest, which opens the form. In the selected-quest view the map pans to the quest (same zoom).
+function select(i, edit = false) {
+  if (edit) setFormHidden(false);
   selected = i;
   focusStory = null;   // the storyline panel and list follow the quest again
   refreshAll();
-  frameView();
+  const q = quests[i];
+  if (mapView === "quest" && q && spotted(q)) { map.invalidateSize(); map.panTo([q.lat, q.lng]); }
+}
+// Double tap / double-click on a quest (list or map): zoom the map in on it. Tracked here, not per element, because
+// the list and the markers are redrawn on every tap.
+let lastTap = { key: "", t: 0 }, lastQuestTapAt = 0;
+function tapQuest(i, key) {
+  const now = Date.now(), double = lastTap.key === key && now - lastTap.t < 500;
+  lastTap = double ? { key: "", t: 0 } : { key, t: now };
+  lastQuestTapAt = now;
+  select(i);
+  const q = quests[i];
+  if (double && q && spotted(q)) { map.invalidateSize(); map.setView([q.lat, q.lng], Math.max(map.getZoom(), 17)); }
 }
 
 function refreshAll() { refreshStories(); renderPackList(); renderList(); renderMarkers(); renderForm(); markMissing(quests[selected]); renderRoute(); scheduleMeasure(); checkSignature(); renderPackState(); autosave(); }
@@ -1252,6 +1258,7 @@ function showRecentSpot() {
 $("recentSpot").onclick = () => map.setView([Number($("recentSpot").dataset.lat), Number($("recentSpot").dataset.lng)], 18);
 map.on("dblclick", (e) => {
   if (selected === null) return;
+  if (Date.now() - lastQuestTapAt < 600) return;   // a double tap on a marker (redrawn after the first tap) is a zoom, not a move
   quests[selected].lat = +e.latlng.lat.toFixed(6);
   quests[selected].lng = +e.latlng.lng.toFixed(6);
   noteRecentSpot(quests[selected].lat, quests[selected].lng);
@@ -1265,7 +1272,7 @@ $("new").onclick = () => {
   const q = blankQuest();
   if (isStoryId(shown)) { q.chainId = shown; q.chainIndex = storylineQuests(shown).length + 1; }
   quests.push(q);
-  select(quests.length - 1);
+  select(quests.length - 1, true);
 };
 
 $("import").onclick = () => $("file").click();
@@ -1915,7 +1922,8 @@ function setChip(state) {
   // green when connected, red when not (connecting stays plain)
   $("phoneStatus").className = state === "CONNECTED" ? "good" : state === "" ? "" : "bad";
   const online = state === "CONNECTED";
-  ["syncBtn"].forEach((id) => { $(id).disabled = !online; });
+  ["syncBtn", "phoneGet"].forEach((id) => { $(id).disabled = !online; });
+  $("phoneNews").hidden = !online || !phoneNews.length;   // the phone's news only while connected
   if (PHONE_APP) {   // the connect button turns into Disconnect (red) while connected
     $("appConnect").textContent = online ? "Disconnect" : "Connect";
     $("appConnect").classList.toggle("danger", online);
@@ -1983,7 +1991,7 @@ async function pingPhone() {
     await phoneFetch("/api/ping");
     pingFails = 0;
     setChip("CONNECTED");
-    if (before !== "CONNECTED") { await fetchCallsign(); await refreshPackList(); refreshStories(); await fetchOverview(); }   // the callsign first: it does not depend on the pack list
+    if (before !== "CONNECTED") { await fetchCallsign(); await refreshPackList(); refreshStories(); await fetchOverview(); await checkPhoneVersions(); }   // the callsign first: it does not depend on the pack list
     return true;
   } catch (err) {
     if (err.needPin) setChip("PIN NEEDED");
@@ -2180,25 +2188,126 @@ function renderPackList() {
 function storyIdsIn(qs) { return [...new Set(qs.map((q) => q.chainId).filter(isStoryId))]; }
 function projectState() {
   return JSON.parse(JSON.stringify({ projectName, packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack,
-    savedStories, projectPacks, pendingPackRenames, pendingPackRemovals, packNotes, packMeta }));
+    savedStories, projectPacks, pendingPackRenames, pendingPackRemovals, packNotes, packMeta, phoneSeen }));
 }
 function restoreProjectState(s) {
   ({ projectName, packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack, savedStories,
-    projectPacks, pendingPackRenames, pendingPackRemovals, packNotes, packMeta } = s);
+    projectPacks, pendingPackRenames, pendingPackRemovals, packNotes, packMeta, phoneSeen } = s);
 }
 
 // Loads a pack from the phone into the project and makes it the active pack. A pack of that name is replaced.
-async function loadCollection(name) {
-  if (!name) return;
-  if (name === packName && unsynced().edited && !confirm("The pack has changes that are not on the phone. Loading \"" + name + "\" replaces them (Undo brings them back). Load anyway?")) return;
+// Only the author's own packs: every quest must carry this phone's player ID. Returns true when loaded.
+// ask: confirm before replacing unsent changes of the active pack (the phone-news buttons ask themselves).
+async function loadCollection(name, ask = true) {
+  if (!name) return false;
+  if (ask && name === packName && unsynced().edited && !confirm("The pack has changes that are not on the phone. Loading \"" + name + "\" replaces them (Undo brings them back). Load anyway?")) { renderPackList(); return false; }
   try {
-    const pack = await (await phoneFetch("/api/export?pack=" + encodeURIComponent(name))).json();
+    const pack = await fetchPhonePack(name);
+    if (!phonePid && !phoneCallsign) { setStatus("The phone has not said who you are yet: reconnect, then try again."); renderPackList(); return false; }
+    const foreign = foreignQuests(pack);
+    if (foreign.length) {
+      setStatus("\"" + (name || "(untitled)") + "\" is not your pack (" + foreign.length + " quest(s) by other authors): only your own packs can be loaded into the editor.");
+      renderPackList();
+      return false;
+    }
     undoSnapshot = projectState();
     const n = loadPackObject(pack, name);
+    notePhoneSeen(name, phonePrintOf(pack, name));
+    phoneNews = phoneNews.filter((x) => x.name !== name);
+    renderPhoneNews();
+    autosave();
     $("phoneUndo").hidden = false;
-    setStatus("Loaded " + n + " quest(s) of \"" + name + "\" from the phone. Undo load brings back the previous content.");
-  } catch (err) { setStatus("Load failed: " + err.message); pingPhone(); renderPackList(); }
+    setStatus("Loaded " + n + " quest(s) of \"" + (name || "(untitled)") + "\" from the phone. Undo brings back the previous content.");
+    return true;
+  } catch (err) { setStatus("Load failed: " + err.message); pingPhone(); renderPackList(); return false; }
 }
+
+// ---- what the phone has: each pack as the phone and the editor had it at the last sync or load ----
+// The phone carries the author's project. Another editor (the laptop, the iPad) may have synced newer content since:
+// on connect the editor compares, and offers the phone's version (Get from phone) or keeps its own (SYNC sends it).
+function hashText(t) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16) + ":" + t.length;
+}
+// A pack's content as both sides keep it: the quests (without research notes, which never go to the phone, and
+// journeys, which follow the spots) and the names of their storylines.
+function contentPrint(qs, names) {
+  const entries = qs.map((q) => { try { const { researchNotes, journey, ...e } = toEntry(q); return e; } catch (err) { return { id: q.id, incomplete: true }; } })
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const st = Object.keys(names || {}).filter((id) => qs.some((q) => q.chainId === id)).sort().map((id) => [id, names[id]]);
+  return hashText(JSON.stringify(sortKeys({ quests: entries, storylines: st })));
+}
+function editorPrint(name) {
+  const p = name === packName ? { quests, storyNames } : projectPacks[name];
+  return p ? contentPrint(p.quests, p.storyNames) : null;
+}
+async function fetchPhonePack(name) { return (await phoneFetch("/api/export?pack=" + encodeURIComponent(name))).json(); }
+function phonePrintOf(pack, name) { const l = packFromPackObject(pack, name); return contentPrint(l.quests, l.storyNames); }
+function notePhoneSeen(name, phonePrint) { phoneSeen[name] = { phone: phonePrint, editor: editorPrint(name) }; }
+// Quests of a phone pack that are not this player's (by player ID; quests from before player IDs: by callsign).
+function foreignQuests(pack) {
+  return (pack.quests || []).filter((q) => !(q.authorId ? q.authorId === phonePid : (!!phoneCallsign && String(q.author || "").trim() === phoneCallsign)));
+}
+// On connect: which of the project's packs changed on the phone since this editor last synced or loaded them.
+async function checkPhoneVersions() {
+  const news = [];
+  for (const name of packNamesAll()) {
+    if (!phonePacks.includes(name)) continue;
+    let ph;
+    try {
+      const pack = await fetchPhonePack(name);
+      if (foreignQuests(pack).length) continue;
+      ph = phonePrintOf(pack, name);
+    } catch (err) { if (err.network) break; continue; }
+    const ed = editorPrint(name), base = phoneSeen[name];
+    if (ph === ed) { phoneSeen[name] = { phone: ph, editor: ed }; continue; }   // the same on both sides
+    if (base && ph === base.phone) continue;   // only the editor changed: SYNC sends it
+    news.push({ name, local: !base || ed !== base.editor, phone: ph });
+  }
+  phoneNews = news;
+  renderPhoneNews();
+  autosave();
+}
+function renderPhoneNews() {
+  const el = $("phoneNews");
+  el.innerHTML = "";
+  el.hidden = !phoneNews.length || phoneState !== "CONNECTED";
+  phoneNews.forEach((item) => {
+    const label = "\"" + (item.name || "(untitled)") + "\"";
+    const row = document.createElement("div");
+    row.className = "newsRow";
+    const text = document.createElement("span");
+    text.textContent = item.local ? label + " changed on the phone and in this editor." : label + " has newer changes on the phone.";
+    const get = document.createElement("button");
+    get.type = "button";
+    get.textContent = "Get from phone";
+    get.title = "Replace the editor's " + label + " with the phone's version. Undo brings the editor's version back.";
+    get.onclick = () => {
+      if (item.local && !confirm("Replace your changes to " + label + " with the phone's version? Undo brings them back.")) return;
+      loadCollection(item.name, false);
+    };
+    const keep = document.createElement("button");
+    keep.type = "button";
+    keep.textContent = "Keep mine";
+    keep.title = "Keep the editor's " + label + ": SYNC sends it to the phone, over the phone's version.";
+    keep.onclick = () => {
+      phoneSeen[item.name] = { phone: item.phone, editor: phoneSeen[item.name]?.editor ?? null };
+      phoneNews = phoneNews.filter((x) => x !== item);
+      renderPhoneNews();
+      autosave();
+      setStatus("Kept the editor's " + label + ". SYNC sends it to the phone.");
+    };
+    row.append(text, get, keep);
+    el.appendChild(row);
+  });
+}
+// Get from phone: the active pack, replaced by the phone's version (asks first when it has changes not on the phone).
+$("phoneGet").onclick = () => {
+  if (phoneState !== "CONNECTED") { setStatus("Connect the phone first, then Get from phone."); return; }
+  if (!phonePacks.includes(packName)) { setStatus("\"" + (packName || "(untitled)") + "\" is not on the phone yet: SYNC sends it."); return; }
+  loadCollection(packName);
+};
 // One list: a pack of the project becomes active; a pack only on the phone is loaded into the project.
 $("phonePack").onchange = () => {
   const n = $("phonePack").value;
@@ -2401,6 +2510,8 @@ async function syncToPhone() {
       const res = await phoneUpsert(pack);
       added += res.added; updated += res.updated; rejected += res.invalid;
       syncedSnapshot = packSnapshot();
+      try { notePhoneSeen(name, phonePrintOf(await fetchPhonePack(name), name)); } catch (err) { if (err.network) throw err; }
+      phoneNews = phoneNews.filter((x) => x.name !== name);
       sent++;
     }
     autosave();
@@ -2413,6 +2524,7 @@ async function syncToPhone() {
     pingPhone();
   } finally {
     if (packName !== home) switchPack(home);
+    renderPhoneNews();
     updateSyncInfo();
   }
 }
@@ -2468,7 +2580,7 @@ $("f_newsto").onclick = async () => {
   const start = blankQuest();   // the first checkpoint, loaded in the form so you edit the new storyline and not the old selection
   start.chainId = id; start.chainIndex = 1;
   quests.push(start);
-  select(quests.length - 1);
+  select(quests.length - 1, true);
   setStatus("Storyline \"" + storyNames[id] + "\" started with its start quest. Edit it in the form; Load adds the selected quest to it.");
 };
 $("f_savesto").onclick = () => {
