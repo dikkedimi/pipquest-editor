@@ -13,7 +13,7 @@ Web Based Editor for quest packs PipDroid MKII
   `npm install`, then `npm run serve` and open the address it prints in Safari. No phone sync (a browser cannot
   reach the phone); editing, the map, and opening and saving files work. Exports open in a new tab: Share > Save to Files.
 - `quest-editor-ipad/` is the iPad app (Capacitor, iPadOS 16+): the same page, with phone sync done natively and exports
-  through the Share sheet. `npm install`, then `npm run open` opens Xcode (pick your team under Signing, then Run).
+  through the Share sheet. You build and install it yourself with Xcode: see [iPad app](#ipad-app-build-it-yourself) below.
 
 ![The PipQuest Editor 0.9.1 (Mac app), connected to a phone: the Groningen top places storyline on the satellite map, with its route panel. Address, IDs and callsign blurred.](docs/images/editor-mac.png)
 
@@ -40,14 +40,55 @@ should now be fixed.
 - The phone panel warns when your quests have no journey on the phone (needs a phone build that reports `hasJourney`); press SYNC to send them.
 
 ## Install (testers)
-Test builds are on the GitHub **Releases** page of this repository (marked "Pre-release"), for macOS 12 Monterey
-or newer:
+Builds are on the GitHub **Releases** page of this repository (test builds are marked "Pre-release"), for macOS 12
+Monterey or newer:
 - `PipQuest Editor-*-mac-arm64.dmg` for Apple Silicon Macs (M1 and later), `*-mac-x64.dmg` for Intel Macs.
 - Open the DMG and drag PipQuest Editor to Applications.
 - The app is not signed by Apple. The first time, right-click it and choose Open (Monterey), or open it once and
   then go to System Settings > Privacy & Security > Open Anyway (newer macOS).
 - macOS 15 or newer asks whether PipQuest Editor may find devices on your local network: choose **Allow**, or the
   app cannot reach your phone. Changed your mind later? System Settings > Privacy & Security > Local Network.
+
+### iPad app (build it yourself)
+For iPads with iPadOS 16 or newer, such as the iPad Pro and iPad Air with an M1 chip or later. There is no download:
+Apple only lets you install your own build, so you build it on a Mac with Xcode and install it over USB. An app for
+older iPads will follow.
+
+You need:
+- A Mac with a current macOS and **Xcode** (free, Mac App Store). Open Xcode once and let it install its components.
+  A Mac on macOS 12 Monterey cannot run an Xcode that is new enough.
+- **Node.js** 22 or newer (nodejs.org, the LTS version).
+- An **Apple ID**. A free one works, but the app then stops opening after 7 days (build it again to renew).
+  A paid Apple Developer account gives a year.
+- A USB cable that carries data (not a charge-only cable).
+
+Build and install:
+1. In Xcode: **Xcode > Settings > Accounts**, press **+** and sign in with your Apple ID.
+2. In Terminal:
+   ```
+   git clone https://github.com/dikkedimi/pipquest-editor.git
+   cd pipquest-editor/quest-editor-ipad
+   npm install
+   npm run open
+   ```
+   `npm run open` copies the editor page into the iPad project and opens it in Xcode.
+3. In Xcode, in the left sidebar click the blue **App** icon at the top, then under **TARGETS** click **App**, and open
+   the **Signing & Capabilities** tab. Keep *Automatically manage signing* on and choose your name under **Team**
+   (e.g. "Your Name (Personal Team)"). If Xcode says the bundle identifier is not available, change
+   **Bundle Identifier** to something of your own, e.g. `dev.pipquest.editor.yourname`.
+4. Connect the iPad with the cable, unlock it and tap **Trust** when it asks about this computer.
+5. On the iPad, turn on **Settings > Privacy & Security > Developer Mode** (the switch shows up after the iPad has
+   been connected to Xcode once). The iPad restarts; unlock it and confirm with **Turn On**.
+6. In Xcode's toolbar at the top, choose your iPad as the device to run on, then press **Run** (the ▶ button).
+7. The first time, the iPad will not open the app yet: go to **Settings > General > VPN & Device Management**,
+   tap your Apple ID under *Developer App* and tap **Trust**. Then open **PipQuest Editor** from the home screen.
+8. When the app asks to find devices on your local network, choose **Allow**: it needs that to reach your phone.
+
+Later:
+- **Update**: `git pull`, then `npm run open` again in `quest-editor-ipad/`, and press **Run** in Xcode.
+- **After 7 days** (free Apple ID): connect the iPad and press **Run** again.
+- Choosing your team writes your Team ID into `ios/App/App.xcodeproj/project.pbxproj`. Do not commit that change.
+- Colours look yellow-green? Night Shift or True Tone is on (Settings > Display & Brightness).
 
 You also need PipDroid on an Android phone: see the Install section of the
 [PipDroid README](https://github.com/dikkedimi/pipdroid/). What to test is in [TESTING.md](TESTING.md).
