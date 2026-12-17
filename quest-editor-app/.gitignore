@@ -3,3 +3,4 @@ dist/
 www/
 .DS_Store
 dist-next/
+PipQuest.project.json

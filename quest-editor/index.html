@@ -1924,7 +1924,8 @@ async function fetchCallsign() {
   localStorage.setItem("pdPlayer", JSON.stringify({ name: phoneCallsign, pid: phonePid }));
   renderPlayer();
   if (!phoneCallsign) return;
-  quests.forEach((q) => { if (!q.author) q.author = phoneCallsign; if (!q.authorId && phonePid) q.authorId = phonePid; });
+  // a signed pack is never touched: filling in an author would change it and clear its signature
+  if (!isLocked()) quests.forEach((q) => { if (!q.author) q.author = phoneCallsign; if (!q.authorId && phonePid) q.authorId = phonePid; });
   refreshAll();
 }
 // The player in the top right corner: callsign, and the player ID below it (the last one seen, kept when offline).
