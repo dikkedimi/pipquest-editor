@@ -7,7 +7,7 @@ Web Based Editor for quest packs PipDroid MKII
 
 ## repo contents:
 -  `quest-editor/` — the editor page (one HTML file). Opens in a browser; with the laptop app it also talks to
-  the phone's sync service (phone app: Notes > Extras > PIPQUEST EDITOR SYNC).
+  the phone's sync service (phone app: NOTES > Privacy > PIPQUEST EDITOR SYNC).
 - `quest-editor-app/` is an Electron app. 
 - `quest-editor-ipad/` is the iPad app (Capacitor, iPadOS 16+): the same page, with phone sync done natively and exports
   through the Share sheet. `npm install`, then `npm run open` opens Xcode (pick your team under Signing, then Run).
@@ -35,6 +35,19 @@ See `docs/` — drafts of pack format extensions (factions, signatures).
 - There was a bug that synced empty journeys to the phone when the daily API limit for elevation had been reached. The editor now saves data it fetched and checks whether a pack on the phone has any contents.
 should now be fixed.
 - The phone panel warns when your quests have no journey on the phone (needs a phone build that reports `hasJourney`); press SYNC to send them.
+
+## Install (testers)
+Test builds are on the GitHub **Releases** page of this repository (marked "Pre-release"), for macOS 12 Monterey
+or newer:
+- `PipQuest Editor-*-mac-arm64.dmg` for Apple Silicon Macs (M1 and later), `*-mac-x64.dmg` for Intel Macs.
+- Open the DMG and drag PipQuest Editor to Applications.
+- The app is not signed by Apple. The first time, right-click it and choose Open (Monterey), or open it once and
+  then go to System Settings > Privacy & Security > Open Anyway (newer macOS).
+- macOS 15 or newer asks whether PipQuest Editor may find devices on your local network: choose **Allow**, or the
+  app cannot reach your phone. Changed your mind later? System Settings > Privacy & Security > Local Network.
+
+You also need PipDroid on an Android phone: see the Install section of the
+[PipDroid README](https://github.com/dikkedimi/pipdroid/). What to test is in [TESTING.md](TESTING.md).
 
 ## Usage
 ### on an older mac (Monterey)
