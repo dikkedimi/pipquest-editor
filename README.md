@@ -1,4 +1,4 @@
-# PipQuest Editor Version 0.9.1
+# PipQuest Editor Version 0.9.2
 
 ## Description
 Web Based Editor for quest packs PipDroid MKII

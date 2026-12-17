@@ -1,6 +1,6 @@
 {
   "name": "pipquest-editor-legacy",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "The editor page for old browsers (Safari 12 / iOS 12): same page, script lowered to ES2017, small polyfills. No phone sync.",
   "private": true,
   "scripts": {

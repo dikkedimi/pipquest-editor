@@ -1,6 +1,6 @@
 {
   "name": "pipquest-editor-ipad",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "PipQuest Editor for iPad: the same editor page in a Capacitor shell, with a native bridge to the phone",
   "private": true,
   "scripts": {
