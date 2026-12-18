@@ -20,7 +20,11 @@ if (!html.includes("<head>")) throw new Error("index.html has no <head> to load 
 const smoke = process.env.PDIPAD_SMOKE_PHONE;
 const head = "<head>\n<script src=\"bridge.js\"></script>" +
   (smoke ? "\n<script>window.PDIPAD_SMOKE_PHONE = " + JSON.stringify(smoke) + ";</script>\n<script src=\"smoke.js\"></script>" : "");
-fs.writeFileSync(path.join(WWW, "index.html"), html.replace("<head>", head));
+// The page is an app here: no pinch or double-tap zoom of the whole page (the map still zooms).
+const viewport = 'content="width=device-width, initial-scale=1, viewport-fit=cover"';
+if (!html.includes(viewport)) throw new Error("viewport meta not found in index.html");
+const appHtml = html.replace(viewport, 'content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"');
+fs.writeFileSync(path.join(WWW, "index.html"), appHtml.replace("<head>", head));
 if (smoke) fs.copyFileSync(path.join(APP, "src", "smoke.js"), path.join(WWW, "smoke.js"));
 fs.cpSync(path.join(SOURCE, "vendor"), path.join(WWW, "vendor"), { recursive: true });
 fs.copyFileSync(FONT, path.join(WWW, "fonts", "Monofonto.ttf"));

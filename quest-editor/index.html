@@ -13,12 +13,13 @@
   :root { --fg: #1aff80; --fg-mid: #00b85c; --fg-dim: #0a4a24; --bg: #001a0b; --glow: 26, 255, 128; --fg-soft: #0c8a4c;
     --ink: #001a0b;
     --tile-filter: grayscale(1) brightness(0.625) contrast(4); --tile-tint: #007533;
+    --tile-filter-sat: grayscale(1) brightness(1.8) contrast(1.22); --tile-tint-sat: #007533;   /* aerial photos are dark: stretch 0.05..0.5 */
     --ok-bg: #0a5c2a; --warn-bg: #7a3d00; --warn: #ffb060; }
-  body.theme-amber { --tile-filter: sepia(1) hue-rotate(-12deg) saturate(3) brightness(0.45) contrast(1.3); --fg: #ffb000; --fg-mid: #c68a00; --fg-dim: #4a3300; --bg: #140c00; --tile-tint: transparent; --ink: #140c00; --glow: 255, 176, 0; --fg-soft: #8a5f00;
+  body.theme-amber { --tile-filter: sepia(1) hue-rotate(-12deg) saturate(3) brightness(0.45) contrast(1.3); --fg: #ffb000; --fg-mid: #c68a00; --fg-dim: #4a3300; --bg: #140c00; --tile-tint: transparent; --tile-filter-sat: var(--tile-filter); --tile-tint-sat: transparent; --ink: #140c00; --glow: 255, 176, 0; --fg-soft: #8a5f00;
     --ok-bg: #4a3300; --warn-bg: #6b2a00; --warn: #ffd080; }
-  body.theme-blue { --tile-filter: sepia(1) hue-rotate(160deg) saturate(2.5) brightness(0.45) contrast(1.3); --fg: #3fb8ff; --fg-mid: #1c86c0; --fg-dim: #0b3550; --bg: #02080f; --tile-tint: transparent; --ink: #02080f; --glow: 63, 184, 255; --fg-soft: #1d6a94;
+  body.theme-blue { --tile-filter: sepia(1) hue-rotate(160deg) saturate(2.5) brightness(0.45) contrast(1.3); --fg: #3fb8ff; --fg-mid: #1c86c0; --fg-dim: #0b3550; --bg: #02080f; --tile-tint: transparent; --tile-filter-sat: var(--tile-filter); --tile-tint-sat: transparent; --ink: #02080f; --glow: 63, 184, 255; --fg-soft: #1d6a94;
     --ok-bg: #0b3550; --warn-bg: #5a3d00; --warn: #ffc860; }
-  body.theme-mono { --tile-filter: grayscale(1) brightness(0.5) contrast(1.2); --fg: #e6e6e6; --fg-mid: #a8a8a8; --fg-dim: #3a3a3a; --bg: #0d0d0d; --tile-tint: transparent; --ink: #0d0d0d; --glow: 230, 230, 230; --fg-soft: #6e6e6e;
+  body.theme-mono { --tile-filter: grayscale(1) brightness(0.5) contrast(1.2); --fg: #e6e6e6; --fg-mid: #a8a8a8; --fg-dim: #3a3a3a; --bg: #0d0d0d; --tile-tint: transparent; --tile-filter-sat: var(--tile-filter); --tile-tint-sat: transparent; --ink: #0d0d0d; --glow: 230, 230, 230; --fg-soft: #6e6e6e;
     --ok-bg: #3a3a3a; --warn-bg: #5a4a20; --warn: #ffd27a; }
   /* optional fields are dimmer; the required ones keep the full brightness */
   .missing { outline: 2px solid #c62828; outline-offset: 1px; }   /* a required field that is missing or wrong */
@@ -94,7 +95,7 @@
   #form { display: flex; align-items: flex-start; gap: 18px; }
   #form .fcol { flex: 1 1 0; min-width: 0; }
   #form { flex-wrap: wrap; }
-  #form > .msg { flex: 0 0 100%; margin-top: 0; }   /* the check message takes its own full-width row, so it cannot push the form sideways */
+  #form > .msg { flex: 0 0 100%; box-sizing: border-box; margin-top: 0; }   /* the check message takes its own full-width row, so it cannot push the form sideways (its padding inside that width) */
   #form .wdRow { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   #form .winBox { background: #f1f4f6; padding: 8px 10px; margin-top: 12px; border-radius: 6px; }
   body.pipboy #form .winBox { background: rgba(var(--glow), 0.07); border: 1px solid var(--fg-dim); }
@@ -110,6 +111,14 @@
   #form .topBox { flex: 0 0 100%; display: flex; align-items: flex-end; gap: 12px; }   /* one line: storyline + Ch. left, lat/lng right */
   #form .topBox .pair { flex: 1 1 auto; min-width: 0; }
   #form .topBox .coords { flex: 0 0 auto; margin: 0; }
+  /* a narrow form (iPad upright, route panel open): the row wraps instead of sticking out sideways. Storyline + Ch.
+     keep 220px; lat/lng go to their own line and may shrink there */
+  #form .topBox { flex-wrap: wrap; row-gap: 6px; }
+  #form .topBox .pair { flex: 1 1 220px; }
+  #form .topBox .coords { flex: 0 1 auto; min-width: 0; }
+  #form .topBox .coords #f_lat, #form .topBox .coords #f_lng { flex: 0 1 110px; min-width: 60px; }
+  #form .topBox, #form .topBox select { min-width: 0; }   /* the row may be narrower than the storyline's name */
+  #form .authorRow { flex-wrap: wrap; row-gap: 6px; }   /* Author goes to its own line when Difficulty and Terrain fill the row */
   #form .winBox > .secTitle { cursor: pointer; }
   #form .tabBar { display: flex; gap: 6px; margin-top: 12px; }
   #form .authorRow { display: flex; align-items: flex-end; gap: 12px; margin-top: 8px; }
@@ -217,6 +226,8 @@
   .leaflet-tint-pane { z-index: 250; pointer-events: none; mix-blend-mode: multiply; }   /* the pane blends, not the block: the pane is its own layer */
   .leaflet-tint-pane div { position: absolute; display: none; }
   body.pipboy .leaflet-tint-pane div { display: block; background: var(--tile-tint, transparent); }
+  body.pipboy.mapSatellite .leaflet-tile-pane { filter: var(--tile-filter-sat, var(--tile-filter)); }
+  body.pipboy.mapSatellite .leaflet-tint-pane div { background: var(--tile-tint-sat, var(--tile-tint, transparent)); }
   body.pipboy .leaflet-container { background: var(--bg); }
   .locateBtn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; padding: 0; margin: 0; background: #fff; color: #222; cursor: pointer; }
   body.pipboy .locateBtn { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); }
@@ -332,6 +343,43 @@
   body.pipboy #side button.dangerSmall:hover { background: #ff4d4d; color: var(--ink); }
   /* Connect (laptop app only) and Sync share one row in the phone panel */
   body:not(.laptop) #appConnect { display: none; }
+  /* ---- tablet layout (the iPad apps and the legacy build: body.tablet, see applyTabletLayout) ----
+     flat Pip-Boy dropdowns instead of the iOS pills */
+  body.pipboy.tablet select { -webkit-appearance: none; appearance: none; padding-right: 6px; }
+  /* header: the title sits above the phone box at the top left, the status line at the right, so the bar is shorter
+     and the controls keep the middle. The phone box keeps the left strip (padding-left) the bar reserves for it. */
+  body.pipboy.tablet #topbar { padding-left: 8px; padding-right: 8px; min-height: 100px; }   /* tall enough for the phone box and the theme box */
+  body.pipboy.tablet #topbar .fileBox { display: flex; flex-direction: column; align-items: center; padding: 0; margin-top: 0; }
+  body.pipboy.tablet #topbar #titleBlock { padding: 0; }
+  body.pipboy.tablet #topbar .projBox { position: relative; display: block; }
+  body.pipboy.tablet #topbar .projLabel { position: absolute; bottom: 100%; left: 0; right: 0; text-align: center; white-space: nowrap; }
+  body.pipboy.tablet #topbar .fileRow { padding: 14px 14px 0; border-left: 2px solid var(--fg); border-right: 2px solid var(--fg); }   /* the lines frame the file manager: its buttons and project name */
+  body.pipboy.tablet #topbar .fileRow { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+  body.pipboy.tablet #topbar .fileRow .saveDivider { border-right: 0; padding-right: 0; align-self: center; }
+  body.pipboy.tablet #topbar #titleBlock { order: 0; position: static; flex: none; width: auto; padding: 0; align-items: center; }
+  body.pipboy.tablet #topbar #pbTitle { width: auto; text-align: center; border-right: 0; padding: 0; }
+  body.pipboy.tablet #topbar #pbTitle .pbVersion { display: inline; margin-left: 8px; vertical-align: baseline; }   /* version after the title, on the same line */
+  body.pipboy.tablet #topbar #pbCounts { text-align: center; }
+  body.pipboy.tablet #topbar .dividerBefore { border-left: 2px solid var(--fg); padding-left: 14px; }   /* the line before Load file */
+  body.pipboy.tablet #topbar #phoneTop { top: -8px; left: 8px; }   /* the termlink box at the very top, its legend on the border */   /* the termlink at the top, like the file box */
+  body.pipboy.tablet #topbar .themeGroup { position: absolute; right: 8px; top: 68px; }   /* theme under the player block, out of the centred row */
+
+  body.pipboy.tablet #topbar #coffee { display: block; text-align: center; margin-top: 0; font-size: 11px; }   /* inside the termlink box, under CONNECT */
+  /* FIND and the coordinates: black fill, readable on the map; the search box, its buttons and the GPS button share one height */
+  body.pipboy #search button, body.pipboy #search button:hover { background: #000; color: var(--fg); height: 32px; }
+  body.pipboy #search input { height: 32px; box-sizing: border-box; }
+  body #mapBar .viewGroup { display: flex; align-items: center; gap: 6px; margin-left: auto; margin-right: auto; }   /* VIEW: centred between the map style and Hide map */
+  body #mapBar #toggleMap { margin-left: 0 !important; }
+  body #map .leaflet-top.leaflet-right { top: 8px; right: 8px; }
+  body #map .leaflet-top.leaflet-right .leaflet-control { margin-top: 0; margin-right: 0; }   /* Leaflet's own 10px margin is removed: the button is level with the search box */   /* the GPS button on the same line as the search box */
+  body.pipboy.tablet #topbar { row-gap: 0; align-items: flex-start; padding-top: 0; }   /* boxes start at the top, none is centred down by a taller neighbour */
+  body.pipboy.tablet #topbar > .fileBox { margin-top: 0; }
+  body.pipboy.tablet #topbar #status { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); height: 30px; line-height: 30px; margin: 0; flex: none; text-align: center; font-size: 14px; white-space: nowrap; }   /* same height as the theme box; never changes the bar height */
+  body #map #search { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: 360px; max-width: calc(100% - 140px); z-index: 1000; border: 0; padding: 0; background: transparent; }   /* the search, FIND and the coordinates float at the top centre of the map */
+  /* iOS zooms the whole page in when a field is tapped and its text is under 16px: fields stay at 16px */
+  body.tablet input, body.tablet select, body.tablet textarea { font-size: 16px !important; }
+  /* no double-tap zoom on the app's controls */
+  body.tablet, body.tablet button, body.tablet a, body.tablet input, body.tablet select, body.tablet textarea { touch-action: manipulation; }
 </style>
 </head>
 <body>
@@ -557,6 +605,7 @@ function setMapStyle(name) {
   baseMap.addTo(map);
   localStorage.setItem("pdMapStyle", name);
   $("mapStyle").value = name;
+  document.body.classList.toggle("mapSatellite", name === "satellite");   // satellite has its own map tint
 }
 const markers = L.layerGroup().addTo(map);
 
@@ -2875,6 +2924,40 @@ function setRightHidden(hidden) {
 }
 
 if (SERVED_BY_PHONE) { document.body.classList.add("gated"); $("gate").hidden = false; }
+// Tablet layout (the iPad apps, and the legacy build for old iPads): the title above the file buttons, framed by
+// lines; the coffee link inside the termlink box; the theme in its own corner. Rules: body.tablet in the style sheet. Touch: 16px fields (no zoom on tap), no double-tap zoom.
+const TABLET = !!window.PDLEGACY || !!(window.pdApp && window.pdApp.tablet);
+function applyTabletLayout() {
+  const $$ = (id) => document.getElementById(id);
+  document.body.classList.add("tablet");
+  // the file box: the title on top, then a framed row with everything from Load file to Save file
+  const first = $$("openProject").parentNode, last = $$("saveProject").parentNode;
+  const fileBox = document.createElement("div"), fileRow = document.createElement("div");
+  fileBox.className = "fileBox";
+  fileRow.className = "fileRow";
+  first.parentNode.insertBefore(fileBox, first);
+  fileBox.appendChild($$("titleBlock"));
+  fileBox.appendChild(fileRow);
+  const moved = [];
+  for (let n = first; n; n = n.nextElementSibling) { moved.push(n); if (n === last) break; }
+  moved.forEach((e) => fileRow.appendChild(e));
+  $$("themeSel").parentNode.classList.add("themeGroup");
+  $$("phoneTop").appendChild($$("coffee"));   // the coffee link inside the termlink box
+}
+// Map bar, everywhere: VIEW as a labelled group centred in the bar, and the place search (FIND, the coordinates) over
+// the map, level with the GPS button where the app has one. Rules: #mapBar .viewGroup and #map #search.
+function applyMapLayout() {
+  const $$ = (id) => document.getElementById(id);
+  const viewGroup = document.createElement("div"), viewLabel = document.createElement("span");
+  viewGroup.className = "viewGroup";
+  viewLabel.className = "muted";
+  viewLabel.textContent = "VIEW:";
+  $$("mapBar").insertBefore(viewGroup, $$("mapView"));
+  viewGroup.append(viewLabel, $$("mapView"));
+  $$("map").appendChild($$("search"));
+}
+applyMapLayout();
+if (TABLET) applyTabletLayout();
 loadAutosave();
 renderPackList();
 renderList();
