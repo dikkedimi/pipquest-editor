@@ -79,7 +79,7 @@ html = html.replace("</style>", `  /* legacy build: flex gap fallback */
   body.pipboy #map .leaflet-top.leaflet-right .leaflet-control { margin-top: 0; margin-right: 0; }   /* Leaflet's own 10px margin is removed: the button is level with the search box */   /* the GPS button on the same line as the search box */
   body.pipboy #topbar { row-gap: 0; align-items: flex-start; padding-top: 0; }   /* boxes start at the top, none is centred down by a taller neighbour */
   body.pipboy #topbar > .fileBox { margin-top: 0; }
-  body.pipboy #topbar #status { position: absolute; top: 68px; left: 50%; transform: translateX(-50%); height: 30px; line-height: 30px; margin: 0; flex: none; text-align: center; font-size: 14px; white-space: nowrap; }   /* same height as the theme box; never changes the bar height */
+  body.pipboy #topbar #status { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); height: 30px; line-height: 30px; margin: 0; flex: none; text-align: center; font-size: 14px; white-space: nowrap; }   /* same height as the theme box; never changes the bar height */
   body.pipboy #map #search { position: absolute; top: 8px; left: 64px; width: 360px; z-index: 1000; border: 0; padding: 0; background: transparent; }   /* the search, FIND and the coordinates overlaid on the map */
   /* iOS zooms the whole page in when a field is tapped and its text is under 16px: fields stay at 16px */
   input, select, textarea { font-size: 16px !important; }

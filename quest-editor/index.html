@@ -102,8 +102,30 @@
   #form .dateRow { display: flex; gap: 8px; }
   #form .dateRow > div { flex: 1 1 0; min-width: 0; }
   #form .dateRow input { max-width: none; }
-  #form .pair { display: flex; gap: 8px; align-items: flex-start; }
+  #form .pair { display: flex; gap: 8px; align-items: flex-end; }
   #form .pair > div { flex: 1 1 0; min-width: 0; }
+  #form .pair > div:last-child { flex: 0 0 auto; }   /* checkpoint at the right end, bottom level with the storyline selector */
+  #form .pair > div:last-child { display: flex; align-items: flex-end; gap: 6px; }   /* checkpoint label in front of its box */
+  #form .pair > div:last-child > label { font-size: 16px; margin: 0 0 4px; white-space: nowrap; }
+  #form .topBox { flex: 0 0 100%; display: flex; align-items: flex-end; gap: 12px; }   /* one line: storyline + Ch. left, lat/lng right */
+  #form .topBox .pair { flex: 1 1 auto; min-width: 0; }
+  #form .topBox .coords { flex: 0 0 auto; margin: 0; }
+  #form .winBox > .secTitle { cursor: pointer; }
+  #form .tabBar { display: flex; gap: 6px; margin-top: 12px; }
+  #form .authorRow { display: flex; align-items: flex-end; gap: 12px; margin-top: 8px; }
+  #form .authorRow > div { flex: 0 0 auto; }
+  #form .authorRow select { width: 96px; max-width: 96px; }
+  #form .authorRow .authorBox { margin-left: auto; text-align: right; }
+  #form .authorRow #f_author { width: 200px; max-width: 200px; }
+  #form details.grp { margin-top: 10px; }
+  #form .timeRow { display: flex; gap: 8px; }
+  #form .timeRow > div { flex: 1 1 0; min-width: 0; }
+  #form .grpRow { display: flex; gap: 8px; align-items: flex-start; }
+  #form .grpRow > details { flex: 1 1 0; min-width: 0; }
+  #form details.grp > summary { cursor: pointer; font-weight: 600; }
+  #form .tabBtn { flex: 1 1 0; min-width: 0; }
+  #form .tabBtn.on { background: var(--fg); color: var(--ink); }   /* the selected tab */
+
   #form label.secTitle { display: block; font-size: 16px; margin-top: 14px; }
   #form .winBox > label.secTitle:first-child { margin-top: 0; }
   /* one size for the title label, the quest ID and the section titles */
@@ -258,6 +280,10 @@
   .descHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .descHead label { margin-top: 4px; }
   .coords { display: flex; align-items: center; gap: 4px; }
+  .descHead { flex-wrap: wrap; }
+  #form .coords { flex-wrap: nowrap; justify-content: flex-start; margin: 6px 0 0; }
+  #form #f_lat, #form #f_lng { width: 4ch; max-width: 4ch; }   /* LAT and LNG boxes: 4 characters wide, on one line */
+  #form #f_step { width: 3ch; max-width: 3ch; }   /* checkpoint: 3 characters wide */
   #form #f_lat, #form #f_lng { width: 110px; max-width: 110px; }
   #form label { margin-top: 4px; }
   .idText { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 600; }
@@ -596,8 +622,8 @@ function newId() {
 function blankQuest() {
   return {
     id: newId(), title: "", description: "", researchNotes: "", author: authorNow(), authorId: authorIdNow(), pack: packName, difficulty: 1, terrain: 1,
-    lat: 53.2194, lng: 6.5665, secretHash: "", code: "", gate: { geo: true, code: true },
-    chainId: "", chainIndex: "", moon: null, fixAccuracy: "",
+    lat: 53.2194, lng: 6.5665, secretHash: "", code: "", gate: { geo: true, code: false },
+    chainId: "", chainIndex: "", moon: null, fixAccuracy: 5,
     win: { dates: "", time: null, weekdays: [], sun: null, season: null }
   };
 }
@@ -667,7 +693,7 @@ function detachFromStoryline(q) {
 function storylineOptions(current) {
   const ids = new Set(Object.keys(storyNames));
   quests.forEach((q) => { if (q.chainId) ids.add(q.chainId); });
-  let html = '<option value="">None</option>';
+  let html = '<option value="">Storyline (optional)</option>';
   [...ids].sort().forEach((id) => {
     const label = isStoryId(id) ? (storyNames[id] || id) + " (" + id + ")" : id + " (legacy)";
     html += '<option value="' + esc(id) + '"' + (id === current ? " selected" : "") + ">" + esc(label) + "</option>";
@@ -677,7 +703,7 @@ function storylineOptions(current) {
 
 // Validation mirrors QuestJson.fromJson; returns a list of problems (empty = exportable).
 // Completion gates: a quest needs the spot (geo checkpoint), the secret code, or both. Missing = on (the old default).
-function gateOf(q) { return { geo: q.gate?.geo !== false, code: q.gate?.code !== false }; }
+function gateOf(q) { return { geo: q.gate?.geo !== false, code: q.gate?.code === true }; }   // secret code is off unless set
 function problems(q) {
   const out = [...winProblems(q)];
   if (!ID_RE.test(q.id)) out.push("ID must be PIP- followed by 8 uppercase hex characters");
@@ -1049,6 +1075,12 @@ function renderMarkers() {
 const o_hasPlace = (o) => Number.isFinite(o.lat) && Number.isFinite(o.lng);
 
 // ---- form ----
+// The form's section tabs: Completion (required, the default) and Availability (optional). The choice is kept.
+function setFormTab(name) {
+  localStorage.setItem("pdFormTab", name);
+  document.querySelectorAll("#form .tabPanel").forEach((p) => { p.style.display = p.dataset.tab === name ? "" : "none"; });
+  document.querySelectorAll("#form .tabBtn").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+}
 function field(label, id, value, type = "text", extra = "") {
   return `<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(value)}" ${extra}>`;
 }
@@ -1075,21 +1107,32 @@ function renderForm() {
   const m = q.moon;
   const dates = windowDatesOf(q.win || {});
   const probs = problems(q);
+  const formTab = localStorage.getItem("pdFormTab") === "availability" ? "availability" : "completion";
+  const halfSteps = (sel) => [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map((v) => `<option value="${v}" ${Number(sel) === v ? "selected" : ""}>${v}</option>`).join("");
   $("form").innerHTML = `
+    <div class="topBox">
+      <div class="pair">
+        <div><select id="f_chain" title="Storyline (optional)">${storylineOptions(q.chainId)}</select></div>
+        <div>${field("Ch.", "f_step", q.chainIndex, "number", 'min="1"')}</div>
+      </div>
+      <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
+        <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="${esc(q.lng)}"></div>
+    </div>
     <div class="msg ${probs.length ? "err" : "ok"}">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
     <div class="fcol">
-      <div class="descHead"><label for="f_desc">Description</label>
-        <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
-          <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="${esc(q.lng)}"></div></div>
+      <div class="descHead"><label for="f_desc">Description</label></div>
       <textarea id="f_desc" rows="10">${esc(q.description)}</textarea>
-      <label for="f_research">Quest Research Notes (Markdown)</label>
-      <textarea id="f_research" rows="6" placeholder="Sources, hints and clues. Markdown.">${esc(q.researchNotes || "")}</textarea>
-      ${field("Author", "f_author", q.author)}
-      ${field("Difficulty (1-5)", "f_diff", q.difficulty, "number", 'step="0.5" min="1" max="5"')}
-      ${field("Terrain (1-5)", "f_terr", q.terrain, "number", 'step="0.5" min="1" max="5"')}
-      <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>
-
-      <label class="secTitle">Completion (at least one)</label>
+      <div class="authorRow">
+        <div><label for="f_diff">Difficulty</label><select id="f_diff">${halfSteps(q.difficulty)}</select></div>
+        <div><label for="f_terr">Terrain</label><select id="f_terr">${halfSteps(q.terrain)}</select></div>
+        <div class="authorBox"><label for="f_author">Author</label><input id="f_author" type="text" value="${esc(q.author)}"></div>
+      </div>
+      <div class="drawers">
+      <div class="tabBar">
+        <button type="button" class="tabBtn${formTab === 'completion' ? ' on' : ''}" data-tab="completion" onclick="setFormTab('completion')">Completion</button>
+        <button type="button" class="tabBtn${formTab === 'availability' ? ' on' : ''}" data-tab="availability" onclick="setFormTab('availability')">Availability (optional)</button>
+      </div>
+      <div class="winBox tabPanel" data-tab="completion" style="${formTab === 'completion' ? '' : 'display:none'}">
       <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ${gateOf(q).geo ? "checked" : ""} style="width:auto"> Geo checkpoint: be at the spot</label>
       <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ${gateOf(q).code ? "checked" : ""} style="width:auto"> Secret code: type the code there</label>
       <div id="f_codeBox" style="${gateOf(q).code ? "" : "display:none"}">
@@ -1099,6 +1142,60 @@ function renderForm() {
       </div>
 
       ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
+      </div>
+      <div class="winBox tabPanel" data-tab="availability" style="${formTab === 'availability' ? '' : 'display:none'}">
+        <details class="grp"><summary>Dates</summary>
+          <div class="muted">all set must hold</div>
+          <div class="muted">Period during a year</div>
+          <div class="dateRow">
+            <div><div class="muted">Start</div><input id="f_dfrom" type="date" value="${esc(pickerValue(dates.from))}"></div>
+            <div><div class="muted">End</div><input id="f_dto" type="date" value="${esc(pickerValue(dates.to))}"></div>
+          </div>
+          <div class="muted">Other date ranges, MM-DD, (comma separated)</div>
+          <input id="f_dextra" type="text" value="${esc(dates.extra)}" placeholder="06-01 to 06-03, 12-24 to 12-26">
+        </details>
+        <details class="grp"><summary>Time of day</summary>
+          <div class="timeRow">
+            <div><div class="muted">From (HH:MM)</div><input id="f_tfrom" type="text" value="${esc(q.win?.time?.from || "")}" placeholder="22:00"></div>
+            <div><div class="muted">To (HH:MM)</div><input id="f_tto" type="text" value="${esc(q.win?.time?.to || "")}" placeholder="02:00"></div>
+          </div>
+        </details>
+        <details class="grp"><summary>Weekdays</summary>
+          <div class="wdRow">${WEEKDAY_NAMES.map((n, i) => `<label style="margin:0"><input type="checkbox" class="f_wd" value="${i + 1}" ${(q.win?.weekdays || []).includes(i + 1) ? "checked" : ""} style="width:auto"> ${n}</label>`).join("")}</div>
+        </details>
+        <div class="grpRow">
+        <details class="grp"><summary>Sun event</summary>
+          <label style="margin-top:2px"><input id="f_sun_on" type="checkbox" ${q.win?.sun ? "checked" : ""} style="width:auto"> Use a sun event</label>
+          <div id="f_sun_box" style="${q.win?.sun ? "" : "display:none"}">
+            <label for="f_sunev">Event</label>
+            <select id="f_sunev">${["sunrise", "sunset", "noon"].map((e) => `<option value="${e}" ${(q.win?.sun?.event ?? "sunrise") === e ? "selected" : ""}>${e}</option>`).join("")}</select>
+            ${field("within minutes", "f_sunmin", q.win?.sun?.withinMinutes ?? 30, "number", 'min="1"')}
+          </div>
+        </details>
+        <details class="grp"><summary>Moon phase</summary>
+          <label style="margin-top:2px"><input id="f_moon_on" type="checkbox" ${m ? "checked" : ""} style="width:auto"> Use a moon phase</label>
+          <div id="f_moon_box" style="${m ? "" : "display:none"}">
+            <label for="f_phase">Phase</label>
+            <select id="f_phase">${MOON_PHASES.map(([v, l]) => `<option value="${v}" ${(m?.phase ?? "full") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+            ${field("Tolerance (h)", "f_tol", m?.toleranceHours ?? 0, "number", 'min="0" step="0.5"')}
+            <label for="f_night">Night only</label>
+            <input id="f_night" type="checkbox" ${(m?.night ?? true) ? "checked" : ""} style="width:auto">
+          </div>
+        </details>
+        </div>
+        <details class="grp"><summary>Season event</summary>
+          <label for="f_seaev">Event</label>
+          <select id="f_seaev">
+            <option value="" ${!q.win?.season ? "selected" : ""}>none</option>
+            ${["solstice", "equinox"].map((e) => `<option value="${e}" ${q.win?.season?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select>
+          <div class="muted">within days</div><input id="f_seadays" type="number" min="0" step="1" value="${esc(q.win?.season?.withinDays ?? 2)}">
+        </details>
+      </div>
+    </div>
+      <label for="f_research">Quest Research Notes (Markdown)</label>
+      <textarea id="f_research" rows="2" placeholder="Sources, hints and clues. Markdown.">${esc(q.researchNotes || "")}</textarea>
+      <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>
+
 
       <div class="moveBox">
       <label for="f_moveTo">Move to pack</label>
@@ -1109,46 +1206,7 @@ function renderForm() {
 
       <p><button id="f_delete" type="button">Delete quest</button></p>
     </div>
-    <div class="fcol">
-      <div class="pair">
-        <div><label>Storyline (optional)</label><select id="f_chain">${storylineOptions(q.chainId)}</select></div>
-        <div>${field("Checkpoint", "f_step", q.chainIndex, "number", 'min="1"')}</div>
-      </div>
-
-      <div class="winBox">
-        <label class="secTitle">Availability window</label>
-        <div class="muted">all set must hold</div>
-        <div class="muted">Period during a year</div>
-        <div class="dateRow">
-          <div><div class="muted">Start</div><input id="f_dfrom" type="date" value="${esc(pickerValue(dates.from))}"></div>
-          <div><div class="muted">End</div><input id="f_dto" type="date" value="${esc(pickerValue(dates.to))}"></div>
-        </div>
-        <div class="muted">Other ranges (optional, e.g. 06-01 to 06-03, comma separated)</div>
-        <input id="f_dextra" type="text" value="${esc(dates.extra)}" placeholder="06-01 to 06-03">
-        <div class="muted">From (HH:MM)</div><input id="f_tfrom" type="text" value="${esc(q.win?.time?.from || "")}" placeholder="22:00">
-        <div class="muted">To (HH:MM)</div><input id="f_tto" type="text" value="${esc(q.win?.time?.to || "")}" placeholder="02:00">
-        <div class="muted">Weekdays</div>
-        <div class="wdRow">${WEEKDAY_NAMES.map((n, i) => `<label style="margin:0"><input type="checkbox" class="f_wd" value="${i + 1}" ${(q.win?.weekdays || []).includes(i + 1) ? "checked" : ""} style="width:auto"> ${n}</label>`).join("")}</div>
-        <div class="muted">Sun event</div>
-        <select id="f_sunev">
-          <option value="" ${!q.win?.sun ? "selected" : ""}>none</option>
-          ${["sunrise", "sunset", "noon"].map((e) => `<option value="${e}" ${q.win?.sun?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select>
-        <div class="muted">within minutes</div><input id="f_sunmin" type="number" min="1" value="${esc(q.win?.sun?.withinMinutes ?? 30)}">
-        <div class="muted">Season event</div>
-        <select id="f_seaev">
-          <option value="" ${!q.win?.season ? "selected" : ""}>none</option>
-          ${["solstice", "equinox"].map((e) => `<option value="${e}" ${q.win?.season?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select>
-        <div class="muted">within days</div><input id="f_seadays" type="number" min="0" step="1" value="${esc(q.win?.season?.withinDays ?? 2)}">
-        <label style="margin-top:8px"><input id="f_moon_on" type="checkbox" ${m ? "checked" : ""} style="width:auto"> Moon Phase</label>
-        <div id="f_moon_box" style="${m ? "" : "display:none"}">
-          <label for="f_phase">Phase</label>
-          <select id="f_phase">${MOON_PHASES.map(([v, l]) => `<option value="${v}" ${(m?.phase ?? "full") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-          ${field("Tolerance (h)", "f_tol", m?.toleranceHours ?? 0, "number", 'min="0" step="0.5"')}
-          <label for="f_night">Night only</label>
-          <input id="f_night" type="checkbox" ${(m?.night ?? true) ? "checked" : ""} style="width:auto">
-        </div>
-      </div>
-    </div>`;
+`;
   bindForm();
 }
 
@@ -1156,7 +1214,7 @@ function bindForm() {
   const q = () => quests[selected];
   const bind = (id, key, conv = (v) => v) => {
     const el = $(id);
-    if (el) el.oninput = () => { q()[key] = conv(el.value); renderMarkers(); renderList(); refreshProblems(); };
+    if (el) el.oninput = el.onchange = () => { q()[key] = conv(el.value); renderMarkers(); renderList(); refreshProblems(); };
   };
   bind("f_title", "title"); bind("f_desc", "description"); bind("f_author", "author"); bind("f_research", "researchNotes");
   bind("f_diff", "difficulty", Number); bind("f_terr", "terrain", Number);
@@ -1205,13 +1263,14 @@ function bindForm() {
     const f = $("f_tfrom").value.trim(), t = $("f_tto").value.trim();
     w.time = f || t ? { from: f, to: t } : null;
     w.weekdays = [...document.querySelectorAll(".f_wd:checked")].map((x) => Number(x.value));
-    const se = $("f_sunev").value;
+    const se = $("f_sun_on").checked ? $("f_sunev").value : "";
     w.sun = se ? { event: se, withinMinutes: Number($("f_sunmin").value) || 30 } : null;
     const ae = $("f_seaev").value;
     w.season = ae ? { event: ae, withinDays: Number($("f_seadays").value) || 2 } : null;
     renderMarkers(); refreshProblems();
   };
   ["f_dfrom", "f_dto", "f_dextra", "f_tfrom", "f_tto", "f_sunev", "f_sunmin", "f_seaev", "f_seadays"].forEach((id) => { $(id).oninput = $(id).onchange = winIn; });
+  $("f_sun_on").onchange = () => { $("f_sun_box").style.display = $("f_sun_on").checked ? "" : "none"; winIn(); };
   document.querySelectorAll(".f_wd").forEach((el) => { el.onchange = winIn; });
   const moonOn = $("f_moon_on");
   moonOn.onchange = () => { q().moon = moonOn.checked ? { phase: "full", toleranceHours: 0, night: true } : null; renderForm(); renderMarkers(); };
@@ -1327,6 +1386,7 @@ $("new").onclick = () => {
   const q = blankQuest();
   if (isStoryId(shown)) { q.chainId = shown; q.chainIndex = storylineQuests(shown).length + 1; }
   quests.push(q);
+  localStorage.setItem("pdFormTab", "completion");   // a new quest opens on the Completion tab
   select(quests.length - 1, true);
 };
 
@@ -2666,6 +2726,7 @@ $("f_newsto").onclick = async () => {
   const start = blankQuest();   // the first checkpoint, loaded in the form so you edit the new storyline and not the old selection
   start.chainId = id; start.chainIndex = 1;
   quests.push(start);
+  localStorage.setItem("pdFormTab", "completion");
   select(quests.length - 1, true);
   setStatus("Storyline \"" + storyNames[id] + "\" started with its start quest. Edit it in the form; Load adds the selected quest to it.");
 };
