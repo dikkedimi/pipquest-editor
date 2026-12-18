@@ -34,6 +34,7 @@ A pack-level array `gates`, next to `storylines`:
 | `name` | 1..40 characters (visible gates; inside the box for sealed ones) |
 | `lat`, `lng`, `radiusM` | the gate spot; `radiusM` 1..50, default 3 |
 | `opens` | 1..10 IDs: quests (`PIP-…`) or storylines (`STO-…`) of the same pack |
+| `windowRule` | optional time window in which the gate can be entered, same format as a quest's `windowRule` (`quest-pack.md`, *Time windows*); absent = always open. Anything but an object makes the gate invalid. Sealed gates keep it inside the box's `gate` (and `plain.gate`), never outside the sealed record |
 | `sealed` | present only for a sealed gate, which then has no other keys besides `id` |
 
 For a **visible gate**, the opened quests and storylines stay in the plain `quests[]` / `storylines[]` and are hidden
@@ -94,7 +95,10 @@ Use IEEE doubles. In Java use `StrictMath.cos` (fdlibm, as V8 uses), so both sid
 2. Inside a matching area, on each new fine cell: try the key of the player's cell and its 8 neighbours (9 PBKDF2
    runs, on a background thread). The GCM tag tells which one is right.
 3. After decrypting, apply the exact check: the averaged fix (PreciseFix) within `radiusM + min(accuracy, 5 m)`,
-   accuracy at most 15 m. Then the gate is entered. Visible gates use the same exact check.
+   accuracy at most 15 m. Then the gate's time window (`windowRule`) must be open at the fix's GPS time, the same
+   clock rule as completing a quest. Then the gate is entered. Visible gates use the same checks.
+4. At the gate with its window closed, the phone shows the window's teaser once per approach and enters nothing. A
+   sealed gate may decrypt then, but nothing is stored until the window opens.
 
 **Limit:** this keeps the app and casual readers from seeing a geolocked quest. Someone with the pack and a computer
 can still try every cell inside the ~1 km area.

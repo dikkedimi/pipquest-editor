@@ -704,7 +704,8 @@ const hex8 = () => [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.t
 const newGateId = () => "GTE-" + hex8();
 const newPerkId = () => "CP-" + hex8();
 function blankGate(lat, lng) {
-  return { id: newGateId(), name: "", lat: +lat.toFixed(6), lng: +lng.toFixed(6), radiusM: GATE_DEFAULT_RADIUS_M, sealed: true, opens: [], seal: null };
+  return { id: newGateId(), name: "", lat: +lat.toFixed(6), lng: +lng.toFixed(6), radiusM: GATE_DEFAULT_RADIUS_M, sealed: true, opens: [], seal: null,
+    win: { dates: "", time: null, weekdays: [], sun: null, season: null }, moon: null };   // win/moon: when the gate can be entered
 }
 const gateReadable = (g) => !g.raw;
 const currentGate = () => gates.find((g) => g.id === selectedGate) || null;
@@ -730,6 +731,7 @@ function gateProblems(g) {
   if (!String(g.name || "").trim() || g.name.trim().length > GATE_NAME_MAX) out.push("Gate name: 1 to " + GATE_NAME_MAX + " characters");
   if (!(g.lat >= -90 && g.lat <= 90 && g.lng >= -180 && g.lng <= 180)) out.push("The gate needs a spot on the map");
   if (!(g.radiusM >= 1 && g.radiusM <= GATE_MAX_RADIUS_M)) out.push("Gate radius: 1 to " + GATE_MAX_RADIUS_M + " m");
+  out.push(...winProblems(g));   // the gate's availability window, the same rules as a quest's
   if (!g.opens.length || g.opens.length > GATE_MAX_OPENS) out.push("A gate opens 1 to " + GATE_MAX_OPENS + " quests or storylines");
   const known = new Set([...quests.map((q) => q.id), ...storyIdsIn(quests)]);
   if (g.opens.some((id) => !known.has(id))) out.push("A gate can only open quests and storylines of its own pack");
@@ -777,7 +779,7 @@ async function sealRecord(id, plain, lat, lng, salt, iv, iter = SEAL_ITER) {
 // What a sealed gate carries: the gate itself, the entries of the quests it opens, their storylines.
 function gateContent(g) {
   const qs = gateQuests(g);
-  return { gate: { name: g.name.trim(), lat: g.lat, lng: g.lng, radiusM: Number(g.radiusM), opens: [...g.opens] },
+  return { gate: gateCore(g),
     quests: qs.map(toEntry).map(({ researchNotes, ...e }) => e),
     storylines: [...new Set(qs.map((q) => q.chainId).filter(isStoryId))].map(storylineRecord) };
 }
@@ -795,10 +797,17 @@ async function ensureSeals() {
     g.seal = { print: plain, ...rec };
   }
 }
+// A gate's own keys: name, spot, radius, what it opens, and its availability window when it has one.
+function gateCore(g) {
+  const core = { name: g.name.trim(), lat: g.lat, lng: g.lng, radiusM: Number(g.radiusM), opens: [...g.opens] };
+  const rule = windowRuleOf(g);
+  if (rule) core.windowRule = rule;
+  return core;
+}
 // The pack's record of a gate as it travels. snapshot: a sealed gate as its content (stable for change detection).
 function gateRecord(g, snapshot = false) {
   if (!gateReadable(g)) return g.raw;
-  if (!g.sealed) return { id: g.id, name: g.name.trim(), lat: g.lat, lng: g.lng, radiusM: Number(g.radiusM), opens: [...g.opens] };
+  if (!g.sealed) return { id: g.id, ...gateCore(g) };
   if (snapshot) return { id: g.id, sealedContent: gatePrint(g) };
   if (!g.seal || g.seal.print !== gatePrint(g)) throw new Error("gate \"" + (g.name || g.id) + "\" is not sealed yet: try again");
   const { print, ...sealed } = g.seal;
@@ -809,9 +818,12 @@ function gateFromRecord(r) {
   if (!r || !GTE_RE.test(r.id || "")) return null;
   if (r.sealed && !r.plain) return { id: r.id, raw: { id: r.id, sealed: r.sealed } };   // someone else's: kept as it is
   const src = r.sealed ? r.plain.gate || {} : r;
+  const wr = src.windowRule;
   return { id: r.id, name: src.name || "", lat: src.lat, lng: src.lng, radiusM: src.radiusM ?? GATE_DEFAULT_RADIUS_M,
     sealed: !!r.sealed, opens: Array.isArray(src.opens) ? [...src.opens] : [],
-    seal: r.sealed ? { print: null, ...r.sealed } : null };
+    seal: r.sealed ? { print: null, ...r.sealed } : null,
+    win: winFromRule(wr),
+    moon: wr?.moon ? { phase: wr.moon.phase || "full", toleranceHours: wr.moon.toleranceHours ?? 0, night: wr.moon.night ?? true } : null };
 }
 // Quests of a storyline in step order.
 function storylineQuests(id) {
@@ -1365,48 +1377,78 @@ function addGate(lat, lng, opens, name) {
   return g;
 }
 $("newGate").onclick = () => { const c = map.getCenter(); addGate(c.lat, c.lng, [], ""); };
-// The gate's form: name, spot, radius, sealed, what it opens.
+// The gate's form, laid out like the quest form: the name in the title bar, the spot in the top row, then the same
+// tabs (Completion: radius, sealed, what it opens; Availability: when it can be entered), Move to pack and Delete.
 function renderGateForm() {
   const g = currentGate();
-  $("f_title").value = ""; $("f_title").disabled = true;
+  const title = $("f_title");
   $("f_id").textContent = g.id;
   $("f_newid").disabled = true;
   if (!gateReadable(g)) {
+    title.value = ""; title.disabled = true;
     $("form").innerHTML = '<p class="muted">A sealed gate of another author: it travels in this pack as it is, and only a player at its spot can open it.</p>' +
       '<button id="g_delete" type="button" class="danger">Remove from pack</button>';
     $("g_delete").onclick = () => deleteGate(g);
     return;
   }
+  if (!g.win) g.win = { dates: "", time: null, weekdays: [], sun: null, season: null };   // gates made before windows
+  if (g.moon === undefined) g.moon = null;
+  title.disabled = false;
+  if (title.value !== g.name) title.value = g.name;
+  title.placeholder = "Gate name (the player sees it on discovery)";
   const probs = gateProblems(g);
   const loose = quests.filter((q) => !isStoryId(q.chainId));
+  const formTab = localStorage.getItem("pdFormTab") === "availability" ? "availability" : "completion";
+  const otherPacks = packNamesAll().filter((n) => n !== packName);
   const opt = (id, label) => `<label style="margin-top:2px"><input type="checkbox" class="g_open" value="${esc(id)}" ${g.opens.includes(id) ? "checked" : ""} style="width:auto"> ${esc(label)}</label>`;
   $("form").innerHTML = `
-    <div class="fcol">
-      <label class="secTitle">ENTRY GATE</label>
-      <div class="msg ${probs.length ? "err" : "ok"}" id="g_msg">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
-      ${field("Name (the player sees it on discovery)", "g_name", g.name, "text", 'maxlength="' + GATE_NAME_MAX + '"')}
+    <div class="topBox">
+      <div class="pair"><div><span class="muted">ENTRY GATE${g.sealed ? " · SEALED" : ""}</span></div></div>
       <div class="coords"><span class="muted">Lat</span><input id="g_lat" type="number" step="0.000001" value="${esc(g.lat)}">
         <span class="muted">Lng</span><input id="g_lng" type="number" step="0.000001" value="${esc(g.lng)}"></div>
-      <div class="muted">Double-click the map to move the gate.</div>
-      ${field("Radius (m)", "g_radius", g.radiusM, "number", 'min="1" max="' + GATE_MAX_RADIUS_M + '" step="1"')}
-      <label style="margin-top:8px"><input id="g_sealed" type="checkbox" ${g.sealed ? "checked" : ""} style="width:auto"> Sealed (geolocked)</label>
-      <div class="muted">${g.sealed
-        ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery."
-        : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery."}</div>
-      <label class="secTitle">OPENS</label>
-      ${storyIdsIn(quests).map((id) => opt(id, "Storyline: " + (storyNames[id] || id))).join("")}
-      ${loose.map((q) => opt(q.id, "Quest: " + (q.title || q.id))).join("")}
-      ${!storyIdsIn(quests).length && !loose.length ? '<div class="muted">This pack has no quests yet.</div>' : ""}
-      <div class="muted">Entering the gate never completes a quest: the quest keeps its own check. A storyline opens at its first checkpoint.</div>
-      <button id="g_delete" type="button" class="danger" style="margin-top:12px">Delete gate</button>
+    </div>
+    <div class="msg ${probs.length ? "err" : "ok"}" id="g_msg">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
+    <div class="fcol">
+      <div class="drawers">
+      <div class="tabBar">
+        <button type="button" class="tabBtn${formTab === 'completion' ? ' on' : ''}" data-tab="completion" onclick="setFormTab('completion')">Completion</button>
+        <button type="button" class="tabBtn${formTab === 'availability' ? ' on' : ''}" data-tab="availability" onclick="setFormTab('availability')">Availability (optional)</button>
+      </div>
+      <div class="winBox tabPanel" data-tab="completion" style="${formTab === 'completion' ? '' : 'display:none'}">
+        ${field("Radius (m)", "g_radius", g.radiusM, "number", 'min="1" max="' + GATE_MAX_RADIUS_M + '" step="1"')}
+        <label style="margin-top:8px"><input id="g_sealed" type="checkbox" ${g.sealed ? "checked" : ""} style="width:auto"> Sealed (geolocked)</label>
+        <div class="muted">${g.sealed
+          ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery."
+          : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery."}</div>
+        <label class="secTitle">OPENS</label>
+        ${storyIdsIn(quests).map((id) => opt(id, "Storyline: " + (storyNames[id] || id))).join("")}
+        ${loose.map((q) => opt(q.id, "Quest: " + (q.title || q.id))).join("")}
+        ${!storyIdsIn(quests).length && !loose.length ? '<div class="muted">This pack has no quests yet.</div>' : ""}
+        <div class="muted">Entering the gate never completes a quest: the quest keeps its own check. A storyline opens at its first checkpoint.</div>
+      </div>
+      <div class="winBox tabPanel" data-tab="availability" style="${formTab === 'availability' ? '' : 'display:none'}">
+        <div class="muted">When the gate can be entered. Outside these times a player at the gate is told when it opens, and nothing is discovered.</div>
+        ${availabilityHtml(g)}
+      </div>
+      </div>
+      <p class="muted">Double-click the map to place the gate (or type the coordinates).</p>
+      <div class="moveBox">
+      <label for="g_moveTo">Move to pack</label>
+      ${otherPacks.length ? `<select id="g_moveTo">${otherPacks.map((n) => `<option value="${esc(n)}">${esc(n || "(untitled)")}</option>`).join("")}</select>
+      <button id="g_move" type="button">Move gate</button>
+      <div class="muted">The quests and storylines it opens move with it.</div>` : '<span class="muted">Start another pack (New pack) to move gates.</span>'}
+      </div>
+      <p><button id="g_delete" type="button">Delete gate</button></p>
     </div>`;
   const changed = () => {
     const p = gateProblems(g), m = $("g_msg");
     m.className = "msg " + (p.length ? "err" : "ok");
     m.innerHTML = p.length ? p.map(esc).join("<br>") : "Ready to export.";
+    title.classList.toggle("missing", !g.name.trim());
     renderMarkers(); renderList(); scheduleMeasure(); autosave();
   };
-  $("g_name").oninput = () => { g.name = $("g_name").value; changed(); };
+  title.oninput = title.onchange = () => { const cur = currentGate(); if (cur) { cur.name = title.value; changed(); } };
+  title.classList.toggle("missing", !g.name.trim());
   $("g_lat").onchange = () => { g.lat = Number($("g_lat").value); changed(); };
   $("g_lng").onchange = () => { g.lng = Number($("g_lng").value); changed(); };
   $("g_radius").oninput = () => { g.radiusM = Number($("g_radius").value); changed(); };
@@ -1415,7 +1457,34 @@ function renderGateForm() {
     g.opens = el.checked ? [...new Set([...g.opens, el.value])] : g.opens.filter((x) => x !== el.value);
     renderGateForm(); changed();
   });
+  bindAvailability(() => g, changed);
+  if ($("g_move")) $("g_move").onclick = () => moveGateTo(g, $("g_moveTo").value);
   $("g_delete").onclick = () => deleteGate(g);
+}
+// Moves a gate to another pack of the project, together with the quests and storylines it opens. SYNC removes them
+// from this pack on the phone (the deletes run before the packs are sent) and adds them to the other pack.
+function moveGateTo(g, target) {
+  if (!target || target === packName || !projectPacks[target]) return;
+  const qs = gateQuests(g);
+  if (qs.some((q) => !isMineQuest(q))) { setStatus("Only the author of the quests a gate opens can move it."); return; }
+  if (!confirm("Move the gate \"" + (g.name || g.id) + "\" and the " + qs.length + " quest(s) it opens to the pack \"" + (target || "(untitled)") + "\"? SYNC moves them on the phone.")) return;
+  const dest = projectPacks[target];
+  qs.forEach((q) => {
+    quests.splice(quests.indexOf(q), 1);
+    if (q.id) pendingDeletes.quests.push(q.id);
+    q.pack = target;
+    dest.quests.push(q);
+  });
+  g.opens.filter(isStoryId).forEach((id) => {
+    if (storyNames[id] !== undefined) { dest.storyNames = { ...(dest.storyNames || {}), [id]: storyNames[id] }; delete storyNames[id]; }
+  });
+  gates = gates.filter((x) => x !== g);
+  g.seal = null;   // sealed again in its new pack
+  dest.gates = [...(dest.gates || []), g];
+  selectedGate = null;
+  selected = quests.length ? 0 : null;
+  refreshAll();
+  setStatus("Gate moved to \"" + (target || "(untitled)") + "\" with " + qs.length + " quest(s). Nothing reaches the phone until you press SYNC.");
 }
 function deleteGate(g) {
   if (!confirm("Delete the gate \"" + (g.name || g.id) + "\"? What it opens becomes visible again (SYNC sends that).")) return;
@@ -1432,6 +1501,89 @@ function setFormTab(name) {
   document.querySelectorAll("#form .tabPanel").forEach((p) => { p.style.display = p.dataset.tab === name ? "" : "none"; });
   document.querySelectorAll("#form .tabBtn").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
 }
+// The Availability tab: dates, time of day, weekdays, sun, moon and season. For a quest or an entry gate: both keep
+// the conditions in .win and .moon and write them as "windowRule" (windowRuleOf).
+function availabilityHtml(o) {
+  const q = o, m = o.moon, dates = windowDatesOf(o.win || {});
+  return `
+        <details class="grp"><summary>Dates</summary>
+          <div class="muted">all set must hold</div>
+          <div class="muted">Period during a year</div>
+          <div class="dateRow">
+            <div><div class="muted">Start</div><input id="f_dfrom" type="date" value="${esc(pickerValue(dates.from))}"></div>
+            <div><div class="muted">End</div><input id="f_dto" type="date" value="${esc(pickerValue(dates.to))}"></div>
+          </div>
+          <div class="muted">Other date ranges, MM-DD, (comma separated)</div>
+          <input id="f_dextra" type="text" value="${esc(dates.extra)}" placeholder="06-01 to 06-03, 12-24 to 12-26">
+        </details>
+        <details class="grp"><summary>Time of day</summary>
+          <div class="timeRow">
+            <div><div class="muted">From (HH:MM)</div><input id="f_tfrom" type="text" value="${esc(q.win?.time?.from || "")}" placeholder="22:00"></div>
+            <div><div class="muted">To (HH:MM)</div><input id="f_tto" type="text" value="${esc(q.win?.time?.to || "")}" placeholder="02:00"></div>
+          </div>
+        </details>
+        <details class="grp"><summary>Weekdays</summary>
+          <div class="wdRow">${WEEKDAY_NAMES.map((n, i) => `<label style="margin:0"><input type="checkbox" class="f_wd" value="${i + 1}" ${(q.win?.weekdays || []).includes(i + 1) ? "checked" : ""} style="width:auto"> ${n}</label>`).join("")}</div>
+        </details>
+        <div class="grpRow">
+        <details class="grp"><summary>Sun event</summary>
+          <label style="margin-top:2px"><input id="f_sun_on" type="checkbox" ${q.win?.sun ? "checked" : ""} style="width:auto"> Use a sun event</label>
+          <div id="f_sun_box" style="${q.win?.sun ? "" : "display:none"}">
+            <label for="f_sunev">Event</label>
+            <select id="f_sunev">${["sunrise", "sunset", "noon"].map((e) => `<option value="${e}" ${(q.win?.sun?.event ?? "sunrise") === e ? "selected" : ""}>${e}</option>`).join("")}</select>
+            ${field("within minutes", "f_sunmin", q.win?.sun?.withinMinutes ?? 30, "number", 'min="1"')}
+          </div>
+        </details>
+        <details class="grp"><summary>Moon phase</summary>
+          <label style="margin-top:2px"><input id="f_moon_on" type="checkbox" ${m ? "checked" : ""} style="width:auto"> Use a moon phase</label>
+          <div id="f_moon_box" style="${m ? "" : "display:none"}">
+            <label for="f_phase">Phase</label>
+            <select id="f_phase">${MOON_PHASES.map(([v, l]) => `<option value="${v}" ${(m?.phase ?? "full") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+            ${field("Tolerance (h)", "f_tol", m?.toleranceHours ?? 0, "number", 'min="0" step="0.5"')}
+            <label for="f_night">Night only</label>
+            <input id="f_night" type="checkbox" ${(m?.night ?? true) ? "checked" : ""} style="width:auto">
+          </div>
+        </details>
+        </div>
+        <details class="grp"><summary>Season event</summary>
+          <label for="f_seaev">Event</label>
+          <select id="f_seaev">
+            <option value="" ${!q.win?.season ? "selected" : ""}>none</option>
+            ${["solstice", "equinox"].map((e) => `<option value="${e}" ${q.win?.season?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select>
+          <div class="muted">within days</div><input id="f_seadays" type="number" min="0" step="1" value="${esc(q.win?.season?.withinDays ?? 2)}">
+        </details>
+`;
+}
+// Binds the Availability tab to {q()} (a quest or a gate); done() runs after each change.
+function bindAvailability(q, done) {
+  // other time conditions: read straight into q.win
+  const winIn = () => {
+    const w = q().win;
+    w.dfrom = pickerMmdd($("f_dfrom").value); w.dto = pickerMmdd($("f_dto").value);
+    w.extraDates = $("f_dextra").value;
+    const pick = w.dfrom && w.dto ? w.dfrom + " to " + w.dto : "";
+    w.dates = [pick, w.extraDates.trim()].filter(Boolean).join(", ");
+    const f = $("f_tfrom").value.trim(), t = $("f_tto").value.trim();
+    w.time = f || t ? { from: f, to: t } : null;
+    w.weekdays = [...document.querySelectorAll(".f_wd:checked")].map((x) => Number(x.value));
+    const se = $("f_sun_on").checked ? $("f_sunev").value : "";
+    w.sun = se ? { event: se, withinMinutes: Number($("f_sunmin").value) || 30 } : null;
+    const ae = $("f_seaev").value;
+    w.season = ae ? { event: ae, withinDays: Number($("f_seadays").value) || 2 } : null;
+    done();
+  };
+  ["f_dfrom", "f_dto", "f_dextra", "f_tfrom", "f_tto", "f_sunev", "f_sunmin", "f_seaev", "f_seadays"].forEach((id) => { $(id).oninput = $(id).onchange = winIn; });
+  $("f_sun_on").onchange = () => { $("f_sun_box").style.display = $("f_sun_on").checked ? "" : "none"; winIn(); };
+  document.querySelectorAll(".f_wd").forEach((el) => { el.onchange = winIn; });
+  const moonOn = $("f_moon_on");
+  moonOn.onchange = () => { q().moon = moonOn.checked ? { phase: "full", toleranceHours: 0, night: true } : null; renderForm(); renderMarkers(); };
+  const moonIn = () => {
+    if (!q().moon) return;
+    q().moon = { phase: $("f_phase").value, toleranceHours: Math.max(0, Number($("f_tol").value) || 0), night: $("f_night").checked };
+    done();
+  };
+  ["f_phase", "f_tol", "f_night"].forEach((id) => { const el = $(id); if (el) el.oninput = el.onchange = moonIn; });
+}
 function field(label, id, value, type = "text", extra = "") {
   return `<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(value)}" ${extra}>`;
 }
@@ -1444,6 +1596,7 @@ const MOON_PHASES = [["new", "new moon"], ["waxing-crescent", "waxing crescent"]
 function renderForm() {
   renderStoryPanel();
   if (currentGate()) { renderGateForm(); return; }
+  $("f_title").placeholder = "";
   const title = $("f_title");   // the title sits in the Save quest bar
   title.disabled = selected === null;
   const wanted = selected === null ? "" : quests[selected].title;
@@ -1498,52 +1651,7 @@ function renderForm() {
       ${questRewardHtml(q)}
       </div>
       <div class="winBox tabPanel" data-tab="availability" style="${formTab === 'availability' ? '' : 'display:none'}">
-        <details class="grp"><summary>Dates</summary>
-          <div class="muted">all set must hold</div>
-          <div class="muted">Period during a year</div>
-          <div class="dateRow">
-            <div><div class="muted">Start</div><input id="f_dfrom" type="date" value="${esc(pickerValue(dates.from))}"></div>
-            <div><div class="muted">End</div><input id="f_dto" type="date" value="${esc(pickerValue(dates.to))}"></div>
-          </div>
-          <div class="muted">Other date ranges, MM-DD, (comma separated)</div>
-          <input id="f_dextra" type="text" value="${esc(dates.extra)}" placeholder="06-01 to 06-03, 12-24 to 12-26">
-        </details>
-        <details class="grp"><summary>Time of day</summary>
-          <div class="timeRow">
-            <div><div class="muted">From (HH:MM)</div><input id="f_tfrom" type="text" value="${esc(q.win?.time?.from || "")}" placeholder="22:00"></div>
-            <div><div class="muted">To (HH:MM)</div><input id="f_tto" type="text" value="${esc(q.win?.time?.to || "")}" placeholder="02:00"></div>
-          </div>
-        </details>
-        <details class="grp"><summary>Weekdays</summary>
-          <div class="wdRow">${WEEKDAY_NAMES.map((n, i) => `<label style="margin:0"><input type="checkbox" class="f_wd" value="${i + 1}" ${(q.win?.weekdays || []).includes(i + 1) ? "checked" : ""} style="width:auto"> ${n}</label>`).join("")}</div>
-        </details>
-        <div class="grpRow">
-        <details class="grp"><summary>Sun event</summary>
-          <label style="margin-top:2px"><input id="f_sun_on" type="checkbox" ${q.win?.sun ? "checked" : ""} style="width:auto"> Use a sun event</label>
-          <div id="f_sun_box" style="${q.win?.sun ? "" : "display:none"}">
-            <label for="f_sunev">Event</label>
-            <select id="f_sunev">${["sunrise", "sunset", "noon"].map((e) => `<option value="${e}" ${(q.win?.sun?.event ?? "sunrise") === e ? "selected" : ""}>${e}</option>`).join("")}</select>
-            ${field("within minutes", "f_sunmin", q.win?.sun?.withinMinutes ?? 30, "number", 'min="1"')}
-          </div>
-        </details>
-        <details class="grp"><summary>Moon phase</summary>
-          <label style="margin-top:2px"><input id="f_moon_on" type="checkbox" ${m ? "checked" : ""} style="width:auto"> Use a moon phase</label>
-          <div id="f_moon_box" style="${m ? "" : "display:none"}">
-            <label for="f_phase">Phase</label>
-            <select id="f_phase">${MOON_PHASES.map(([v, l]) => `<option value="${v}" ${(m?.phase ?? "full") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-            ${field("Tolerance (h)", "f_tol", m?.toleranceHours ?? 0, "number", 'min="0" step="0.5"')}
-            <label for="f_night">Night only</label>
-            <input id="f_night" type="checkbox" ${(m?.night ?? true) ? "checked" : ""} style="width:auto">
-          </div>
-        </details>
-        </div>
-        <details class="grp"><summary>Season event</summary>
-          <label for="f_seaev">Event</label>
-          <select id="f_seaev">
-            <option value="" ${!q.win?.season ? "selected" : ""}>none</option>
-            ${["solstice", "equinox"].map((e) => `<option value="${e}" ${q.win?.season?.event === e ? "selected" : ""}>${e}</option>`).join("")}</select>
-          <div class="muted">within days</div><input id="f_seadays" type="number" min="0" step="1" value="${esc(q.win?.season?.withinDays ?? 2)}">
-        </details>
+${availabilityHtml(q)}
       </div>
     </div>
       <label for="f_research">Quest Research Notes (Markdown)</label>
@@ -1608,33 +1716,7 @@ function bindForm() {
   };
   $("f_gate_geo").onchange = gateIn; $("f_gate_code").onchange = gateIn;
 
-  // other time conditions: read straight into q.win
-  const winIn = () => {
-    const w = q().win;
-    w.dfrom = pickerMmdd($("f_dfrom").value); w.dto = pickerMmdd($("f_dto").value);
-    w.extraDates = $("f_dextra").value;
-    const pick = w.dfrom && w.dto ? w.dfrom + " to " + w.dto : "";
-    w.dates = [pick, w.extraDates.trim()].filter(Boolean).join(", ");
-    const f = $("f_tfrom").value.trim(), t = $("f_tto").value.trim();
-    w.time = f || t ? { from: f, to: t } : null;
-    w.weekdays = [...document.querySelectorAll(".f_wd:checked")].map((x) => Number(x.value));
-    const se = $("f_sun_on").checked ? $("f_sunev").value : "";
-    w.sun = se ? { event: se, withinMinutes: Number($("f_sunmin").value) || 30 } : null;
-    const ae = $("f_seaev").value;
-    w.season = ae ? { event: ae, withinDays: Number($("f_seadays").value) || 2 } : null;
-    renderMarkers(); refreshProblems();
-  };
-  ["f_dfrom", "f_dto", "f_dextra", "f_tfrom", "f_tto", "f_sunev", "f_sunmin", "f_seaev", "f_seadays"].forEach((id) => { $(id).oninput = $(id).onchange = winIn; });
-  $("f_sun_on").onchange = () => { $("f_sun_box").style.display = $("f_sun_on").checked ? "" : "none"; winIn(); };
-  document.querySelectorAll(".f_wd").forEach((el) => { el.onchange = winIn; });
-  const moonOn = $("f_moon_on");
-  moonOn.onchange = () => { q().moon = moonOn.checked ? { phase: "full", toleranceHours: 0, night: true } : null; renderForm(); renderMarkers(); };
-  const moonIn = () => {
-    if (!q().moon) return;
-    q().moon = { phase: $("f_phase").value, toleranceHours: Math.max(0, Number($("f_tol").value) || 0), night: $("f_night").checked };
-    refreshProblems();
-  };
-  ["f_phase", "f_tol", "f_night"].forEach((id) => { const el = $(id); if (el) el.oninput = el.onchange = moonIn; });
+  bindAvailability(q, () => { renderMarkers(); refreshProblems(); });
 
   if ($("f_move")) $("f_move").onclick = () => moveQuestTo($("f_moveTo").value);
 
