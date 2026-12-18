@@ -49,6 +49,9 @@ No addresses, PINs, IDs, callsigns or keys in this file.
   `-c.directories.output=dist-next` for test builds.
 - Release: GitHub Release, not committed binaries (each DMG is over GitHub's 100 MB file limit).
   Waiting on `gh auth login`. A `v0.9.0` tag already exists on the first commit: use a new version (`v0.9.1`?).
+- Roadmap (decided 2026-12-18): `docs/roadmap.md`: finish 0.9.2 (ED1, factions F1–F3, companions in the XP estimate),
+  then 1.0 (tab 2 narratives, tab 3 events, 0.9.2-compatible export). PipDroid's side: its `PLAN.md` and
+  `docs/roadmap-2.1.md`.
 - Branch: all work is on `dev` (formerly `journey-routing`, renamed on 2026-12-18, also on GitHub; `main` is behind
   it). Decide whether to merge into `main` before the next release.
 

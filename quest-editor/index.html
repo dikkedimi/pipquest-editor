@@ -1472,7 +1472,7 @@ function renderGateForm() {
           ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery."
           : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery."}</div>
         <label class="secTitle">OPENS</label>
-        ${g.opens.map((id) => `<div class="openRow"><span>${esc(openLabel(id))}</span><button type="button" class="g_unopen" data-id="${esc(id)}" title="Remove">&times;</button></div>`).join("")
+        ${g.opens.map((id) => `<div class="openRow"><span>${esc(openLabel(id))}</span><button type="button" class="g_unopen" data-id="${esc(id)}" title="Remove">X</button></div>`).join("")
           || '<div class="muted">Nothing yet: add a storyline or quest.</div>'}
         ${g.opens.length >= GATE_MAX_OPENS ? '<div class="muted">A gate opens at most ' + GATE_MAX_OPENS + ' items.</div>'
           : !freeStories.length && !freeQuests.length ? '<div class="muted">' + (quests.length ? "Every storyline and quest already has a gate." : "This pack has no quests yet.") + '</div>'

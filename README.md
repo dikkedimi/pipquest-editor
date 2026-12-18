@@ -15,7 +15,7 @@ Web Based Editor for quest packs PipDroid MKII
 - `quest-editor-ipad/` is the iPad app (Capacitor, iPadOS 16+): the same page, with phone sync done natively and exports
   through the Share sheet. You build and install it yourself with Xcode: see [iPad app](#ipad-app-build-it-yourself) below.
 
-![The PipQuest Editor 0.9.1 (Mac app), connected to a phone: the Groningen top places storyline on the satellite map, with its route panel. Address, IDs and callsign blurred.](docs/images/editor-mac.png)
+![The PipQuest Editor 0.9.2 (Mac app) with a demo project: a sealed entry gate on the map in front of a demo storyline of three checkpoints, and the gate form with its Activation tab.](docs/images/editor-mac.png)
 
   
 ## Functionality
@@ -24,26 +24,42 @@ Web Based Editor for quest packs PipDroid MKII
 	- create storylines consisting of multiple quests
 - Create projects consisting of packs, which contain storylines and quests.
 
-### Entry gates and geolocked quests (in progress, branch `entry-gates`):
+### Entry gates and geolocked quests (0.9.2):
 - An **entry gate** is a named spot that opens hidden quests or storylines when a player reaches it (it never
   completes them). Make one with **New gate**, or **New entry gate** on a quest's Completion tab; double-click the map
-  to place it.
+  to place it. The gate form works like the quest form: its name in the title bar, **Activation** (radius, sealed, what
+  it opens) and **Availability** (when it can be entered) tabs, **Save gate** and **Move to pack**.
 - A **sealed** gate makes a **geolocked quest**: the gate and everything it opens travel encrypted, and a phone can
   only open them at the spot (default radius 3 m). A visible gate shows players only its name.
 - Discovery gives +25 XP; a quest (or a storyline's last checkpoint) can add up to 500 bonus XP and a community perk
   with up to 3 skill buffs of +1.
-- Needs a PipDroid build that knows gates: SYNC refuses packs with gates for older phones. The format and test vectors
-  are in [docs/entry-gates.md](docs/entry-gates.md).
+- Needs PipDroid 2.0 (its `master` branch) or newer: SYNC refuses packs with gates for older phones. The format and
+  test vectors are in [docs/entry-gates.md](docs/entry-gates.md).
+
+### Projects on more than one computer (0.9.2):
+- Projects save as `.piq`, packs as `.paq` (older `.project.json` and `.pack.json` files still open).
+- Opening a project of your own while one is open offers **Merge**, **Replace** or **Cancel**. A merge adds what the
+  file has and the open project lacks, and lists the quests and gates that differ, with the newer version chosen.
+  Undo brings back the project as it was.
 
 ### Storyline routes:
 the route panel measures each journey (distance, climb, water crossed) into a storyline with checkpoints, so the phone can give XP for the journey in between checkpoints.
 Measuring route info needs the free elevation service, which has a daily limit;
 
-### Features coming in the future (1.0):
-- Factions
-- Questpack signatures to prevent editing by 3rd parties.
+### Coming next
+The plan is in [docs/roadmap.md](docs/roadmap.md) (decided 2026-12-18), together with PipDroid's.
+- **0.9.2, with PipDroid 2.0** (LAN only, privacy first: no personal data):
+  - factions: a pack's faction and faction-only content;
+  - companions: a party in the XP estimate;
+  - ED1: with the map hidden, show the pack content view selector and keep the editor open.
+- **1.0, with PipDroid 2.1:**
+  - **narratives** (tab 2): a node editor that strings together entry gates, quests, splits, merges and several
+    endings, with a linear fallback so older phones still play the main path;
+  - **events** (tab 3): authors collaborate on small events in an arena. Registration, the only place personal data
+    may appear, goes through a proven third-party system, never through the editor.
+- Today's quests, storylines, gates and packs keep working in every later version.
 
-See `docs/` — drafts of pack format extensions (factions, signatures).
+See `docs/`: the roadmap, the entry-gate spec, and drafts of pack format extensions (factions, signatures).
 
 ## bugs 
 - There was a bug that synced empty journeys to the phone when the daily API limit for elevation had been reached. The editor now saves data it fetched and checks whether a pack on the phone has any contents.
