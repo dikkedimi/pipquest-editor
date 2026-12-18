@@ -121,6 +121,10 @@
   #form .authorRow { flex-wrap: wrap; row-gap: 6px; }   /* Author goes to its own line when Difficulty and Terrain fill the row */
   #form .winBox > .secTitle { cursor: pointer; }
   #form .tabBar { display: flex; gap: 6px; margin-top: 12px; }
+  #sideBottom { position: -webkit-sticky; position: sticky; bottom: 0; background: #fff; z-index: 2; }   /* New quest / New gate stay in view */
+  body.pipboy #sideBottom { background: var(--bg); }
+  #phone.folded > :not(.packHead), #storyPanel.folded > :not(.storyHead) { display: none; }   /* a folded panel: its header only */
+  .foldBtn { padding: 0 6px; margin-right: 4px; }
   #form .authorRow { display: flex; align-items: flex-end; gap: 12px; margin-top: 8px; }
   #form .authorRow > div { flex: 0 0 auto; }
   #form .authorRow select { width: 96px; max-width: 96px; }
@@ -446,7 +450,7 @@
 <div id="wrap">
 <div id="side">
   <div id="phone" class="bar" hidden>
-    <div class="group packHead"><span class="muted">PACK</span>
+    <div class="group packHead"><button type="button" class="foldBtn" onclick="toggleFold('phone')" title="Show or hide the pack">&#9662;</button><span class="muted">PACK</span>
       <button id="import" type="button">Import</button>
       <button id="export" type="button">Export</button>
     </div>
@@ -468,7 +472,7 @@
     </div>
   </div>
   <div class="bar" id="storyPanel">
-    <div class="group storyHead"><span class="muted">STORYLINE</span><select id="phoneStory" title="Storylines in this pack"></select></div>
+    <div class="group storyHead"><button type="button" class="foldBtn" onclick="toggleFold('storyPanel')" title="Show or hide the storyline">&#9662;</button><span class="muted">STORYLINE</span><select id="phoneStory" title="Storylines in this pack"></select></div>
     <div id="storyCurrent" class="muted" style="width:100%"></div>
     <div class="grid2">
       <button id="f_newsto" type="button">New</button>
@@ -479,7 +483,7 @@
     <div class="group" style="width:100%"><button id="storyDelete" type="button" class="dangerSmall">Delete</button></div>
   </div>
   <div id="list"></div>
-  <div class="bar"><button id="new">New quest</button><button id="newGate" type="button" title="An entry gate: a named spot that opens hidden quests or storylines when a player reaches it">New gate</button></div>
+  <div class="bar" id="sideBottom"><button id="new">New quest</button><button id="newGate" type="button" title="An entry gate: a named spot that opens hidden quests or storylines when a player reaches it">New gate</button></div>
 </div>
 <div id="sideSplitter" title="Drag to resize the left column"></div>
 <div id="main">
@@ -941,6 +945,21 @@ function parseDates(text) {
 }
 // Date pickers: the year is only a placeholder. 2000 is a leap year, so 29 February can be picked. Stored as MM-DD.
 const DATE_YEAR = "2000";
+// Shows or hides a side panel (the Pack or the Storyline) below its header; kept between launches.
+function toggleFold(id) {
+  const el = document.getElementById(id);
+  const folded = el.classList.toggle("folded");
+  localStorage.setItem("pdFold-" + id, folded ? "1" : "0");
+  const btn = el.querySelector(".foldBtn");
+  if (btn) btn.innerHTML = folded ? "&#9656;" : "&#9662;";
+}
+["phone", "storyPanel"].forEach((id) => {
+  if (localStorage.getItem("pdFold-" + id) !== "1") return;
+  const el = document.getElementById(id);
+  el.classList.add("folded");
+  const btn = el.querySelector(".foldBtn");
+  if (btn) btn.innerHTML = "&#9656;";
+});
 function pickerValue(mmdd) { return mmdd ? DATE_YEAR + "-" + mmdd : ""; }
 function pickerMmdd(v) { return v ? v.slice(5) : ""; }
 // The pickers' values for a quest: what the player picked, or (for packs, which store only dates) the first range.
