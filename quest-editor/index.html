@@ -1960,7 +1960,10 @@ $("file").onchange = async (e) => {
   e.target.value = "";
   if (!file) return;
   try {
-    const n = loadPackObject(JSON.parse(await file.text()), file.name);
+    const d = JSON.parse(await file.text());
+    // a project file (.piq, or an older .project.json) opens as a project, whichever picker it came through
+    if (d.project === 1 && Array.isArray(d.quests)) { await openProjectData(d, file.name); return; }
+    const n = loadPackObject(d, file.name);
     setStatus("Imported " + n + " quest(s) from " + file.name + ". Codes are not in packs: re-type a code to change its hash.");
   } catch (err) {
     setStatus("Import failed: " + err.message);
