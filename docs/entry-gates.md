@@ -136,8 +136,10 @@ Opening checks:
   signed or not, unless the pack names another author (`author.pid` not this phone's player ID): then the copy is
   dropped and the pack imports without it. Never kept from gossip or other imports. Such a pack counts as this
   player's own.
-- Author's view: on the phone whose own editor sent the pack (see above), gated and
-  sealed quests are listed in their pack group with `[GATED]` / `[SEALED]` and the gate's name, dimmed on the map,
-  as OWN quests (no XP). That phone doesn't watch its own gates.
+- Author's view: on the phone whose own editor sent the pack (see above), gated and sealed quests are listed in
+  their pack group with `[GATED]` / `[SEALED]` and the gate's name, dimmed on the map. That phone watches its own
+  gates too, so the author can test them: entering one there isn't stored (it can be walked through again after a
+  restart), and a sealed gate opens from the author copy. Authors earn the rewards like anyone (discovery XP once
+  per gate); while the pack is marked testing, rewards are shown but not kept.
 - `/api/me` lists `features: ["gates"]`; `/api/overview` leaves out quests behind closed gates; `/api/export`
   returns the pack's gates with their author copies.
