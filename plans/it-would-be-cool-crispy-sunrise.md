@@ -79,6 +79,9 @@ Open items and ideas (summary; the pack's `notes` key is the source):
   of the walk into the quest, bucketed 1 to 5. Decide the buckets.
 - **Difficulty for puzzles:** difficulty should follow the puzzle element's difficulty. Needs the puzzle types and
   their scale.
+- **Moon events:** availability for lunar events, such as blood moons (total lunar eclipses), lunar eclipses and
+  supermoons, next to the moon phase. Needs: the event list, a per-event time tolerance, and a new key in the pack
+  (plus phone support). Planned in `plans/moon-events.md` (background plan, not started).
 - **Tags:** a tag-based theme system for quests (for example history, water, architecture). Needs the tag list and
   whether a quest can have several tags.
 
