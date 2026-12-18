@@ -1,8 +1,9 @@
 # Entry gates and sealed (geolocked) quests
 
-Status: draft spec, shared by the editor (this repo) and PipDroid (`docs/quest-pack.md` there is canonical for the
-pack format; this file holds the gate details and the test vectors). Pack version stays `1`: everything here is
-optional, and readers ignore keys they don't know.
+Status: draft spec, shared by the PipQuest Editor (this repo) and PipDroid (a copy lives in its `docs/`; keep both
+the same). PipDroid's `docs/quest-pack.md` is canonical for the pack format; this file holds the gate details and the
+test vectors (the phone's `GateSealTest` reproduces them). Pack version stays `1`: everything here is optional, and
+readers ignore keys they don't know.
 
 ## What a gate is
 A named spot that, when the player reaches it, **opens** hidden quests or storylines. Entering a gate never completes
@@ -125,3 +126,18 @@ Opening checks:
   there.
 - **Editor:** SYNC only sends gates to a phone whose `/api/me` lists `features: ["gates"]`.
 - **Signatures and storyline digests:** unchanged. The `gates` array is signed as it travels (sealed).
+
+## In the phone app
+- `quests/GateSeal` (grid, area hash, PBKDF2, AES-GCM), `quests/Gate`, `quests/GateCheck` (entry rules),
+  `quests/GateWatcher` (fed from the location updates, foreground only), `QuestStore` table `Gates` (DB v10).
+- Quests behind a gate carry the gate's ID (`viaGate`, not a pack key). They never travel in `quest_sync` or a manual
+  offer: a visible gate travels in `gate_sync` with its quests; a sealed gate travels as its sealed record only.
+- Author copy: kept for any pack that arrives through `/api/import` (PIN-protected, the phone owner's own editor),
+  signed or not, unless the pack names another author (`author.pid` not this phone's player ID): then the copy is
+  dropped and the pack imports without it. Never kept from gossip or other imports. Such a pack counts as this
+  player's own.
+- Author's view: on the phone whose own editor sent the pack (see above), gated and
+  sealed quests are listed in their pack group with `[GATED]` / `[SEALED]` and the gate's name, dimmed on the map,
+  as OWN quests (no XP). That phone doesn't watch its own gates.
+- `/api/me` lists `features: ["gates"]`; `/api/overview` leaves out quests behind closed gates; `/api/export`
+  returns the pack's gates with their author copies.
