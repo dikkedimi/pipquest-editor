@@ -49,8 +49,8 @@ No addresses, PINs, IDs, callsigns or keys in this file.
   `-c.directories.output=dist-next` for test builds.
 - Release: GitHub Release, not committed binaries (each DMG is over GitHub's 100 MB file limit).
   Waiting on `gh auth login`. A `v0.9.0` tag already exists on the first commit: use a new version (`v0.9.1`?).
-- Branch: all work is on `dev` (renamed locally from `journey-routing`, which is still the name on GitHub; `main` is
-  behind it). Decide whether to merge into `main` before the next release.
+- Branch: all work is on `dev` (formerly `journey-routing`, renamed on 2026-12-18, also on GitHub; `main` is behind
+  it). Decide whether to merge into `main` before the next release.
 
 ## iPad app
 
