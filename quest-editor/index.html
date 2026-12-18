@@ -318,6 +318,8 @@
   #side .packHead, #side .group:has(> #packState) { padding: 0; }
   #side #packState { font-size: 11px; line-height: 1.2; }
   /* packs that changed on the phone since this editor last synced or loaded them */
+  #form .openRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+  #form .openRow button { width: auto; padding: 0 8px; }
   #phoneNews { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
   #phoneNews .newsRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; line-height: 1.25; }
   #phoneNews .newsRow span { flex: 1 1 100%; color: var(--warn, #b26a00); }
@@ -1170,7 +1172,7 @@ function renderList() {
       `<div class="muted">${esc(g.id)}${g.sealed || !gateReadable(g) ? " · sealed" : ""}${gateReadable(g) ? " · opens " + g.opens.length : ""}</div></div>`).join("") + html;
   }
   $("list").innerHTML = html || '<div class="muted" style="padding:8px">No quests yet. Use New quest or Import pack.</div>';
-  $("list").querySelectorAll("div[data-gate]").forEach((el) => el.onclick = () => selectGate(el.dataset.gate));
+  $("list").querySelectorAll("div[data-gate]").forEach((el) => el.onclick = () => tapGate(el.dataset.gate));
   let dragQ = null;   // the quest being dragged in the storyline list
   $("list").querySelectorAll("div[data-i]").forEach((el) => {
     const q = quests[Number(el.dataset.i)];
@@ -1357,7 +1359,7 @@ function renderGateMarkers() {
     });
     const m = L.marker([g.lat, g.lng], { icon: gateIcon(color, g.sealed, sel), zIndexOffset: sel ? 1100 : 500 }).addTo(markers);
     m.bindTooltip(esc("Gate: " + (g.name || g.id) + (g.sealed ? " (sealed)" : "")));
-    m.on("click", (ev) => { L.DomEvent.stopPropagation(ev); selectGate(g.id); });
+    m.on("click", (ev) => { L.DomEvent.stopPropagation(ev); tapGate(g.id); });
   });
 }
 function selectGate(id) {
@@ -1365,6 +1367,13 @@ function selectGate(id) {
   selected = null;
   lastQuestTapAt = Date.now();   // a double tap on the gate marker is not a map double-click (which moves the gate)
   refreshAll();
+}
+// A tap on a gate (list or map) selects it; a double tap or double-click also opens the editor (the form).
+function tapGate(id) {
+  const now = Date.now(), key = "gate/" + id, double = lastTap.key === key && now - lastTap.t < 500;
+  lastTap = double ? { key: "", t: 0 } : { key, t: now };
+  selectGate(id);
+  if (double) setFormHidden(false);
 }
 // A new gate at {lat, lng}, opening {opens} (IDs), shown in the form.
 function addGate(lat, lng, opens, name) {
@@ -1400,7 +1409,11 @@ function renderGateForm() {
   const loose = quests.filter((q) => !isStoryId(q.chainId));
   const formTab = localStorage.getItem("pdFormTab") === "availability" ? "availability" : "completion";
   const otherPacks = packNamesAll().filter((n) => n !== packName);
-  const opt = (id, label) => `<label style="margin-top:2px"><input type="checkbox" class="g_open" value="${esc(id)}" ${g.opens.includes(id) ? "checked" : ""} style="width:auto"> ${esc(label)}</label>`;
+  // what can still be added: storylines and loose quests that no gate opens yet
+  const taken = new Set(gates.filter(gateReadable).flatMap((x) => x.opens));
+  const freeStories = storyIdsIn(quests).filter((id) => !taken.has(id));
+  const freeQuests = loose.filter((q) => !taken.has(q.id));
+  const openLabel = (id) => (isStoryId(id) ? "Storyline: " + (storyNames[id] || id) : "Quest: " + (quests.find((q) => q.id === id)?.title || id));
   $("form").innerHTML = `
     <div class="topBox">
       <div class="pair"><div><span class="muted">ENTRY GATE${g.sealed ? " · SEALED" : ""}</span></div></div>
@@ -1411,7 +1424,7 @@ function renderGateForm() {
     <div class="fcol">
       <div class="drawers">
       <div class="tabBar">
-        <button type="button" class="tabBtn${formTab === 'completion' ? ' on' : ''}" data-tab="completion" onclick="setFormTab('completion')">Completion</button>
+        <button type="button" class="tabBtn${formTab === 'completion' ? ' on' : ''}" data-tab="completion" onclick="setFormTab('completion')">Activation</button>
         <button type="button" class="tabBtn${formTab === 'availability' ? ' on' : ''}" data-tab="availability" onclick="setFormTab('availability')">Availability (optional)</button>
       </div>
       <div class="winBox tabPanel" data-tab="completion" style="${formTab === 'completion' ? '' : 'display:none'}">
@@ -1421,9 +1434,14 @@ function renderGateForm() {
           ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery."
           : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery."}</div>
         <label class="secTitle">OPENS</label>
-        ${storyIdsIn(quests).map((id) => opt(id, "Storyline: " + (storyNames[id] || id))).join("")}
-        ${loose.map((q) => opt(q.id, "Quest: " + (q.title || q.id))).join("")}
-        ${!storyIdsIn(quests).length && !loose.length ? '<div class="muted">This pack has no quests yet.</div>' : ""}
+        ${g.opens.map((id) => `<div class="openRow"><span>${esc(openLabel(id))}</span><button type="button" class="g_unopen" data-id="${esc(id)}" title="Remove">&times;</button></div>`).join("")
+          || '<div class="muted">Nothing yet: add a storyline or quest.</div>'}
+        ${g.opens.length >= GATE_MAX_OPENS ? '<div class="muted">A gate opens at most ' + GATE_MAX_OPENS + ' items.</div>'
+          : !freeStories.length && !freeQuests.length ? '<div class="muted">' + (quests.length ? "Every storyline and quest already has a gate." : "This pack has no quests yet.") + '</div>'
+          : `<select id="g_addOpen"><option value="">Add a storyline or quest...</option>` +
+            (freeStories.length ? `<optgroup label="Storylines">${freeStories.map((id) => `<option value="${esc(id)}">${esc(storyNames[id] || id)}</option>`).join("")}</optgroup>` : "") +
+            (freeQuests.length ? `<optgroup label="Quests">${freeQuests.map((q) => `<option value="${esc(q.id)}">${esc(q.title || q.id)}</option>`).join("")}</optgroup>` : "") +
+            `</select>`}
         <div class="muted">Entering the gate never completes a quest: the quest keeps its own check. A storyline opens at its first checkpoint.</div>
       </div>
       <div class="winBox tabPanel" data-tab="availability" style="${formTab === 'availability' ? '' : 'display:none'}">
@@ -1453,10 +1471,15 @@ function renderGateForm() {
   $("g_lng").onchange = () => { g.lng = Number($("g_lng").value); changed(); };
   $("g_radius").oninput = () => { g.radiusM = Number($("g_radius").value); changed(); };
   $("g_sealed").onchange = () => { g.sealed = $("g_sealed").checked; renderGateForm(); changed(); };
-  document.querySelectorAll(".g_open").forEach((el) => el.onchange = () => {
-    g.opens = el.checked ? [...new Set([...g.opens, el.value])] : g.opens.filter((x) => x !== el.value);
+  document.querySelectorAll(".g_unopen").forEach((el) => el.onclick = () => {
+    g.opens = g.opens.filter((x) => x !== el.dataset.id);
     renderGateForm(); changed();
   });
+  const addOpen = $("g_addOpen");
+  if (addOpen) addOpen.onchange = () => {
+    if (addOpen.value) g.opens = [...new Set([...g.opens, addOpen.value])];
+    renderGateForm(); changed();
+  };
   bindAvailability(() => g, changed);
   if ($("g_move")) $("g_move").onclick = () => moveGateTo(g, $("g_moveTo").value);
   $("g_delete").onclick = () => deleteGate(g);
