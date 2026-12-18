@@ -429,8 +429,8 @@
     <div class="group saveDivider"><button id="saveProject">Save file</button></div>
     <div class="group"><span class="muted">THEME</span>
       <select id="themeSel" title="Colour theme"><option value="green">Green</option><option value="amber">Amber</option><option value="blue">Blue</option><option value="mono">Mono</option></select></div>
-    <input type="file" id="projectFile" accept="application/json,.json" hidden>
-    <input type="file" id="file" accept="application/json,.json" hidden>
+    <input type="file" id="projectFile" accept="application/json,.piq,.json" hidden>
+    <input type="file" id="file" accept="application/json,.paq,.json" hidden>
     <div class="muted" id="status"></div>
   </div>
 <div id="mergeBox" hidden><div class="askInner">
@@ -2037,13 +2037,13 @@ function saveFile(name, text) {
 $("export").onclick = async () => {
   let pack;
   try { await ensureSeals(); pack = buildPack(); autosave(); } catch (err) { setStatus(err.message); return; }
-  saveFile((packName || "quests").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".pack.json", JSON.stringify(pack, null, 2) + "\n");
+  saveFile((packName || "quests").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".paq", JSON.stringify(pack, null, 2) + "\n");   // .paq; older .pack.json files still import
   const missing = journeysMissing();
   setStatus("Exported " + quests.length + " quest(s)." + (missing ? " " + missing + " walk(s) have no journey yet: open their storyline's route so the walk is measured." : ""));
 };
 
 $("saveProject").onclick = () => {
-  saveFile((projectName || "quest-editor-project").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".project.json", JSON.stringify(projectData(), null, 2) + "\n");
+  saveFile((projectName || "quest-editor-project").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".piq", JSON.stringify(projectData(), null, 2) + "\n");   // .piq; older .project.json files still open
   setStatus("Project saved (no plain codes in it). Codes must be retyped to change them.");
 };
 $("openProject").onclick = () => $("projectFile").click();

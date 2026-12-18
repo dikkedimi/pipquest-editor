@@ -48,7 +48,7 @@ ipcMain.handle("pd:request", async (_event, url, opts = {}) => {
 function askWhereToSave(item) {
   const picked = dialog.showSaveDialogSync(BrowserWindow.getFocusedWindow(), {
     defaultPath: item.getFilename(),
-    filters: [{ name: "JSON", extensions: ["json"] }]
+    filters: [{ name: "PipQuest pack", extensions: ["paq"] }, { name: "PipQuest project", extensions: ["piq"] }, { name: "JSON", extensions: ["json"] }]
   });
   if (picked) item.setSavePath(picked); else item.cancel();
 }
