@@ -786,6 +786,8 @@ function gateContent(g) {
     storylines: [...new Set(qs.map((q) => q.chainId).filter(isStoryId))].map(storylineRecord) };
 }
 const gatePrint = (g) => JSON.stringify(sortKeys(gateContent(g)));
+// The gate as the Save gate button compares it: its own keys and whether it is sealed.
+const gateSnapshot = (g) => JSON.stringify(sortKeys({ ...gateCore(g), sealed: !!g.sealed }));
 // Seals the active pack's sealed gates whose content changed since they were last sealed (fresh salt and iv).
 // Unchanged gates keep their box, so the pack and its signature stay the same. Needs crypto.subtle.
 async function ensureSeals() {
@@ -1481,6 +1483,8 @@ function renderGateForm() {
     renderGateForm(); changed();
   };
   bindAvailability(() => g, changed);
+  $("f_savequest").onclick = () => { const cur = currentGate(); if (cur) { cur.savedAt = gateSnapshot(cur); saveLocally("This gate"); updateQuestSave(); } };
+  updateQuestSave();
   if ($("g_move")) $("g_move").onclick = () => moveGateTo(g, $("g_moveTo").value);
   $("g_delete").onclick = () => deleteGate(g);
 }
@@ -1924,6 +1928,7 @@ function installPack(name, qs, names, notes = null, meta = null, gatesIn = []) {
   savedPack = looseSnapshot();
   savedStories = Object.fromEntries(storyIdsIn(quests).map((id) => [id, storySnapshot(id)]));
   quests.forEach((q) => { q.savedAt = questSnapshot(q); });   // loaded quests are saved as they are
+  gates.filter(gateReadable).forEach((g) => { g.savedAt = gateSnapshot(g); });   // and so are loaded gates
   refreshAll();
   frameView();   // show where the quests are (they may be far from the default view)
 }
@@ -2751,7 +2756,16 @@ function unsynced() {
 // A quest's content as it is saved (complete or not); a local save does not need a valid quest.
 function questSnapshot(q) { try { return JSON.stringify(toEntry(q)); } catch (e) { return null; } }
 // Save quest: red unless the selected quest matches its last save.
+// For a gate in the form the button is Save gate (red until saved, green after).
 function updateQuestSave() {
+  const g = currentGate();
+  if (g && gateReadable(g)) {
+    const b = $("f_savequest"), saved = g.savedAt === gateSnapshot(g);
+    b.textContent = "Save gate"; b.disabled = false;
+    b.classList.toggle("is-saved", saved); b.classList.toggle("is-unsaved", !saved);
+    return;
+  }
+  $("f_savequest").textContent = "Save quest";
   const b = $("f_savequest"), q = currentQuest();
   const cur = q ? questSnapshot(q) : null;
   const saved = cur !== null && cur === q.savedAt;
@@ -3207,7 +3221,7 @@ let focusStory = null;
 let savedPack = null, savedStories = {};
 // The pack as it is in the editor, complete or not: a local save does not need a valid pack.
 function looseSnapshot() {
-  try { return JSON.stringify({ name: packName, storyNames, quests: quests.map(toEntry) }); } catch (e) { return null; }
+  try { return JSON.stringify({ name: packName, storyNames, quests: quests.map(toEntry), gates: gates.map((g) => (gateReadable(g) ? gateSnapshot(g) : g.id)) }); } catch (e) { return null; }
 }
 function storySnapshot(id) {
   try { return JSON.stringify({ name: storyNames[id] || id, quests: storylineQuests(id).map(toEntry) }); } catch (e) { return null; }
@@ -3235,7 +3249,7 @@ function renderStoryPanel() {
   $("storyCurrent").innerHTML = isStoryId(id)
     ? "Pack: " + esc(packName || "untitled") + " · ID: " + esc(id) + " · " + storylineQuests(id).length + " checkpoint(s), " + (storylineSteps(id) ? "OK" : "BROKEN")
     : "No storyline. Press New to start one.";
-  $("f_savequest").disabled = !q;
+  $("f_savequest").disabled = !q && !(currentGate() && gateReadable(currentGate()));
   $("storyLoad").disabled = !q || !isStoryId(id);
 }
 // New storyline: an empty storyline, selected. No quest moves; the current quest stays in its storyline.
