@@ -46,9 +46,14 @@ For a **sealed gate**, the opened quests and storylines are **not** in the plain
  "storylines": [ /* records as in storylines[] */ ]}
 ```
 
-**Author copy:** when the editor SYNCs to the author's own phone, each sealed gate also carries `plain` (the
-unsealed content above). The phone keeps it only for packs whose author is this phone, returns it in `/api/export`
-(so the editor's Get from phone works), and **never** sends it to anyone else.
+**Author copy:** when the editor SYNCs, each sealed gate also carries `plain` (the unsealed content above).
+- **Where it's kept:** only for packs that arrive through `/api/import`, the PIN-protected endpoint used only by the
+  phone owner's own editor. Unsigned and testing packs have no pack-level `author`, so that key can't be the test.
+- **A pack from someone else:** if a pack *does* carry `author.pid` and it isn't this phone's player ID, the phone
+  drops the copy.
+- **Use:** the phone returns it in `/api/export` (so the editor's Get from phone works) and shows the author their own
+  gated quests as `[SEALED]`.
+- **Never** sent to anyone else, and never kept from gossip.
 
 **Updates (SYNC with `update=1`):** a missing `gates` key keeps the stored gates; `"gates": []` removes them.
 
