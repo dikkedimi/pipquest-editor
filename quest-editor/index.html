@@ -148,6 +148,17 @@
   #askBox .askInner input { padding: 4px; }
   #askBox .askRow { display: flex; gap: 8px; justify-content: flex-end; }
   body.pipboy #askBox .askInner { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); }
+  /* the merge dialog (Open project): the ask box's look, with a scrolling list of differences */
+  #mergeBox { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 9000; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; }
+  #mergeBox[hidden] { display: none; }
+  #mergeBox .askInner { background: #fff; color: #000; padding: 16px; width: min(760px, 92vw); max-height: 86vh; display: flex; flex-direction: column; gap: 8px; }
+  #mergeBox .askRow { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  #mergeBox #mergeList { overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+  #mergeBox .mItem { border-top: 1px solid #ccc; padding: 6px 0; }
+  #mergeBox .mItem label { display: inline-flex; gap: 6px; align-items: center; margin-right: 16px; font-weight: normal; }
+  #mergeBox .mItem input { width: auto; }
+  body.pipboy #mergeBox .askInner { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); }
+  body.pipboy #mergeBox .mItem { border-top-color: var(--fg-dim); }
   .msg { margin-top: 8px; padding: 6px; border-radius: 4px; }
   /* journey warnings: a notice centred at the top of the screen, over the editor */
   #journeyWarn { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2000; margin: 0; max-width: 60vw;
@@ -422,6 +433,11 @@
     <input type="file" id="file" accept="application/json,.json" hidden>
     <div class="muted" id="status"></div>
   </div>
+<div id="mergeBox" hidden><div class="askInner">
+  <div id="mergeMsg"></div>
+  <div id="mergeList"></div>
+  <div class="askRow" id="mergeButtons"></div>
+</div></div>
 <div id="askBox" hidden><div class="askInner">
   <div id="askMsg"></div>
   <input id="askInput" type="text" autocomplete="off">
@@ -1054,6 +1070,7 @@ function projectData() {
     elevations: Object.fromEntries(elevCache) };   // elevation of each spot looked up so far: the project keeps them
 }
 function autosave() {
+  stampEdits();
   try { localStorage.setItem(STORE_KEY, JSON.stringify(projectData())); } catch (e) { /* storage full or disabled */ }
   updateSyncInfo();
 }
@@ -2037,9 +2054,7 @@ $("projectFile").onchange = async (e) => {
   try {
     const d = JSON.parse(await file.text());
     if (d.project !== 1 || !Array.isArray(d.quests)) throw new Error("not a project file (expected \"project\": 1)");
-    applyProjectData(d);
-    setStatus("Opened project " + file.name + " (" + quests.length + " quest(s)).");
-    refreshAll();
+    await openProjectData(d, file.name);
   } catch (err) {
     setStatus("Open project failed: " + err.message);
   }
@@ -3312,6 +3327,153 @@ $("storyDelete").onclick = () => {
 
 // The editor's own text box. window.prompt() does nothing in the laptop app (Electron), so the renames use this.
 // Resolves to the typed text, or null on Cancel.
+// ---- opening a project file: replace the open project, or merge the two when they have the same author ----
+// Edit times: every quest and gate gets "editedAt" when its content changes (checked on each autosave), so a merge can
+// show which version of an item is newer. Items edited before this existed have none ("not recorded").
+const editPrints = new WeakMap();
+function questCore(q) { const { savedAt, editedAt, code, pack, ...rest } = q; return JSON.stringify(sortKeys(rest)); }
+const gateCorePrint = (g) => (gateReadable(g) ? gateSnapshot(g) : JSON.stringify(g.raw));
+function stampEdits() {
+  const now = Date.now();
+  const touch = (o, print) => { const prev = editPrints.get(o); if (prev !== undefined && prev !== print) o.editedAt = now; editPrints.set(o, print); };
+  [quests, ...Object.values(projectPacks).map((p) => p.quests || [])].forEach((list) => list.forEach((q) => touch(q, questCore(q))));
+  [gates, ...Object.values(projectPacks).map((p) => p.gates || [])].forEach((list) => list.forEach((g) => touch(g, gateCorePrint(g))));
+}
+// The packs of a project state (projectState()): name -> {quests, storyNames, gates, ...}, the active pack included.
+function packsOfState(st) {
+  const out = {};
+  Object.entries(st.projectPacks || {}).forEach(([n, p]) => { out[n] = { ...p, gates: p.gates || [] }; });
+  out[st.packName] = { quests: st.quests, storyNames: st.storyNames, gates: st.gates || [], notes: st.packNotes, meta: st.packMeta,
+    synced: st.syncedSnapshot, saved: st.savedPack, savedStories: st.savedStories };
+  return out;
+}
+// The players (by player ID, or by callsign for quests without one) who wrote a project's quests.
+function authorsOfState(st) {
+  const ids = new Set();
+  Object.values(packsOfState(st)).forEach((p) => p.quests.forEach((q) => ids.add(q.authorId || "name:" + String(q.author || "").trim())));
+  ids.delete("name:");
+  return ids;
+}
+// The same author: every quest in the file was written by someone who also wrote quests in the open project (or by
+// this editor's player).
+function sameAuthor(mine, theirs) {
+  const a = authorsOfState(mine), b = authorsOfState(theirs);
+  if (authorIdNow()) a.add(authorIdNow());
+  if (authorNow()) a.add("name:" + authorNow());
+  return b.size > 0 && [...b].every((x) => a.has(x));
+}
+// The dialog: a message, an optional list, and buttons; resolves with the label of the button pressed.
+function mergeDialog(msgHtml, listHtml, buttons) {
+  return new Promise((resolve) => {
+    $("mergeMsg").innerHTML = msgHtml;
+    $("mergeList").innerHTML = listHtml || "";
+    $("mergeList").style.display = listHtml ? "" : "none";
+    $("mergeButtons").innerHTML = buttons.map((b, i) => `<button type="button" data-i="${i}">${esc(b)}</button>`).join("");
+    $("mergeBox").hidden = false;
+    $("mergeButtons").querySelectorAll("button").forEach((el) => el.onclick = () => {
+      const label = buttons[Number(el.dataset.i)];
+      if (label === "All mine" || label === "All from the file") {   // shortcuts: set every choice, keep the dialog open
+        $("mergeList").querySelectorAll('input[value="' + (label === "All mine" ? "mine" : "theirs") + '"]').forEach((r) => { r.checked = true; });
+        return;
+      }
+      $("mergeBox").hidden = true;
+      resolve(label);
+    });
+  });
+}
+async function openProjectData(d, fileName) {
+  const cur = projectState();
+  const hasContent = Object.values(packsOfState(cur)).some((p) => p.quests.length || (p.gates || []).length);
+  if (!hasContent) {   // nothing open yet: simply open it
+    applyProjectData(d); refreshAll();
+    setStatus("Opened project " + fileName + " (" + quests.length + " quest(s)).");
+    return;
+  }
+  applyProjectData(d);
+  const theirs = projectState();
+  restoreProjectState(cur); resetJourneyBaseline();
+  const same = sameAuthor(cur, theirs);
+  const choice = await mergeDialog(same
+    ? "<b>Open " + esc(fileName) + "</b><br>Both projects are yours. <b>Merge</b> adds what the file has and this project lacks, and lets you choose where they differ. <b>Replace</b> swaps the open project for the file. Undo brings back the open project either way."
+    : "<b>Open " + esc(fileName) + "</b><br>The file has quests by other authors, so it can only <b>replace</b> the open project (Undo brings it back).",
+    "", same ? ["Merge", "Replace", "Cancel"] : ["Replace", "Cancel"]);
+  if (choice === "Replace") {
+    undoSnapshot = cur; $("phoneUndo").hidden = false;
+    applyProjectData(d); refreshAll();
+    setStatus("Opened project " + fileName + " in place of the open one. Undo brings that one back.");
+  } else if (choice === "Merge") {
+    await mergeStates(cur, theirs, fileName);
+  } else {
+    refreshAll();
+  }
+}
+// The fields of a quest or gate in which two versions differ (for the merge list).
+function differingFields(a, b) {
+  const strip = (o) => { const { savedAt, editedAt, code, pack, seal, ...rest } = o; return rest; };
+  const x = strip(a), y = strip(b);
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => JSON.stringify(sortKeys(x[k] ?? null)) !== JSON.stringify(sortKeys(y[k] ?? null)));
+}
+async function mergeStates(cur, theirs, fileName) {
+  const mine = packsOfState(JSON.parse(JSON.stringify(cur))), file = packsOfState(theirs);
+  const conflicts = [], added = { packs: 0, quests: 0, gates: 0 };
+  Object.entries(file).forEach(([name, tp]) => {
+    const mp = mine[name];
+    if (!mp) { mine[name] = tp; added.packs++; added.quests += tp.quests.length; added.gates += (tp.gates || []).length; return; }
+    mp.storyNames = { ...(tp.storyNames || {}), ...(mp.storyNames || {}) };
+    const qById = new Map(mp.quests.map((q) => [q.id, q]));
+    tp.quests.forEach((t) => {
+      const m = qById.get(t.id);
+      if (!m) { mp.quests.push(t); added.quests++; }
+      else if (questCore(m) !== questCore(t)) conflicts.push({ kind: "Quest", pack: name, list: mp.quests, mine: m, theirs: t, title: m.title || t.title || m.id });
+    });
+    mp.gates = mp.gates || [];
+    const gById = new Map(mp.gates.map((g) => [g.id, g]));
+    (tp.gates || []).forEach((t) => {
+      const m = gById.get(t.id);
+      if (!m) { mp.gates.push(t); added.gates++; }
+      else if (gateCorePrint(m) !== gateCorePrint(t)) conflicts.push({ kind: "Gate", pack: name, list: mp.gates, mine: m, theirs: t, title: m.name || t.name || m.id });
+    });
+  });
+  if (conflicts.length) {
+    const when = (o) => (o.editedAt ? new Date(o.editedAt).toLocaleString() : "not recorded");
+    const rows = conflicts.map((c, i) => {
+      const theirsNewer = (c.theirs.editedAt || 0) > (c.mine.editedAt || 0);
+      return `<div class="mItem"><b>${esc(c.kind)}: ${esc(c.title)}</b> <span class="muted">(pack ${esc(c.pack || "untitled")}; differs in ${esc(differingFields(c.mine, c.theirs).join(", ") || "details")})</span><br>` +
+        `<label><input type="radio" name="mc${i}" value="mine" ${theirsNewer ? "" : "checked"}> This project's (edited ${esc(when(c.mine))})</label>` +
+        `<label><input type="radio" name="mc${i}" value="theirs" ${theirsNewer ? "checked" : ""}> The file's (edited ${esc(when(c.theirs))})</label></div>`;
+    }).join("");
+    const go = await mergeDialog("<b>Merge " + esc(fileName) + "</b><br>" + conflicts.length + " item(s) differ between the two projects. Pick the version to keep (the newer one is chosen).",
+      rows, ["All mine", "All from the file", "Merge", "Cancel"]);
+    if (go !== "Merge") { refreshAll(); setStatus("Merge cancelled: nothing changed."); return; }
+    conflicts.forEach((c, i) => {
+      const pick = document.querySelector('#mergeList input[name="mc' + i + '"]:checked');
+      if (pick && pick.value === "theirs") c.list[c.list.indexOf(c.mine)] = c.theirs;
+    });
+  }
+  // storylines that now have two checkpoints with the same number are numbered 1..N again (their order kept)
+  const renumbered = [];
+  Object.values(mine).forEach((p) => {
+    [...new Set(p.quests.map((q) => q.chainId).filter(isStoryId))].forEach((id) => {
+      const seq = p.quests.filter((q) => q.chainId === id).sort((a, b) => Number(a.chainIndex) - Number(b.chainIndex));
+      if (seq.every((q, k) => Number(q.chainIndex) === k + 1)) return;
+      seq.forEach((q, k) => { q.chainIndex = k + 1; });
+      renumbered.push((p.storyNames || {})[id] || id);
+    });
+  });
+  // the merged project replaces the open one (Undo brings that back)
+  const next = JSON.parse(JSON.stringify(cur));
+  const active = mine[cur.packName];
+  next.quests = active.quests; next.storyNames = active.storyNames; next.gates = active.gates;
+  next.projectPacks = {};
+  Object.entries(mine).forEach(([n, p]) => { if (n !== cur.packName) next.projectPacks[n] = p; });
+  undoSnapshot = cur; $("phoneUndo").hidden = false;
+  restoreProjectState(next); resetJourneyBaseline();
+  refreshAll();
+  setStatus("Merged " + fileName + ": added " + added.packs + " pack(s), " + added.quests + " quest(s), " + added.gates + " gate(s)" +
+    (conflicts.length ? "; " + conflicts.length + " difference(s) resolved" : "") +
+    (renumbered.length ? "; checkpoints renumbered in " + renumbered.join(", ") : "") + ". Undo brings back the project as it was. SYNC sends the result to the phone.");
+}
+
 function askText(message, initial = "") {
   return new Promise((resolve) => {
     const input = $("askInput");
