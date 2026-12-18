@@ -95,6 +95,28 @@ Authors collaborate on small events in a fixed part of the map.
 PipDroid 2.1 (contacts and gossip beyond the LAN) needs no editor work. The editor keeps syncing with the author's own
 phone over the LAN.
 
+## Ideas (not planned yet)
+Collected 2026-12-16; none are started.
+- **Terrain from elevation:**
+  - set terrain automatically from the elevation data;
+  - needs a rule, for example climb per km of the walk into the quest, bucketed 1 to 5. Decide the buckets.
+- **Difficulty for puzzles:** difficulty follows the puzzle element's difficulty. Needs the puzzle types and their
+  scale.
+- **Moon events:**
+  - availability for lunar events (blood moons, lunar eclipses, supermoons), next to the moon phase;
+  - needs the event list, a per-event time tolerance, and a new pack key (plus phone support);
+  - background plan: `plans/moon-events.md`.
+- **Tags:** a tag-based theme system for quests (for example history, water, architecture). Needs the tag list and
+  whether a quest can have several tags.
+
+## Notes terminology
+- **Quest description** (`description`): the quest's own text, shown in the phone's quest details.
+- **Pack notes** (top-level `notes`): working plans for a pack. The editor keeps and exports them; they are never sent
+  to the phone.
+- **Quest research notes** (`researchNotes`): an editor thing only. Never sent to the phone or gossiped.
+- **Quest notes** (separate notes per quest that a player sees): open. Whether and how they enter a pack is still to
+  be decided. A "Quest notes" filter in the phone's NOTES is only an idea (PipDroid `PLAN.md`, Ideas).
+
 ## Order
 1. Finish 0.9.2: ED1, F1–F3, CP-XP.
 2. NAR1 (spec, together with PipDroid).
