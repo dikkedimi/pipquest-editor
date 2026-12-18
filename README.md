@@ -24,6 +24,17 @@ Web Based Editor for quest packs PipDroid MKII
 	- create storylines consisting of multiple quests
 - Create projects consisting of packs, which contain storylines and quests.
 
+### Entry gates and geolocked quests (in progress, branch `entry-gates`):
+- An **entry gate** is a named spot that opens hidden quests or storylines when a player reaches it (it never
+  completes them). Make one with **New gate**, or **New entry gate** on a quest's Completion tab; double-click the map
+  to place it.
+- A **sealed** gate makes a **geolocked quest**: the gate and everything it opens travel encrypted, and a phone can
+  only open them at the spot (default radius 3 m). A visible gate shows players only its name.
+- Discovery gives +25 XP; a quest (or a storyline's last checkpoint) can add up to 500 bonus XP and a community perk
+  with up to 3 skill buffs of +1.
+- Needs a PipDroid build that knows gates: SYNC refuses packs with gates for older phones. The format and test vectors
+  are in [docs/entry-gates.md](docs/entry-gates.md).
+
 ### Storyline routes:
 the route panel measures each journey (distance, climb, water crossed) into a storyline with checkpoints, so the phone can give XP for the journey in between checkpoints.
 Measuring route info needs the free elevation service, which has a daily limit;

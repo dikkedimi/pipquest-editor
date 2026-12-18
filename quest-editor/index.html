@@ -461,7 +461,7 @@
     <div class="group" style="width:100%"><button id="storyDelete" type="button" class="dangerSmall">Delete</button></div>
   </div>
   <div id="list"></div>
-  <div class="bar"><button id="new">New quest</button></div>
+  <div class="bar"><button id="new">New quest</button><button id="newGate" type="button" title="An entry gate: a named spot that opens hidden quests or storylines when a player reaches it">New gate</button></div>
 </div>
 <div id="sideSplitter" title="Drag to resize the left column"></div>
 <div id="main">
@@ -673,7 +673,8 @@ function blankQuest() {
     id: newId(), title: "", description: "", researchNotes: "", author: authorNow(), authorId: authorIdNow(), pack: packName, difficulty: 1, terrain: 1,
     lat: 53.2194, lng: 6.5665, secretHash: "", code: "", gate: { geo: true, code: false },
     chainId: "", chainIndex: "", moon: null, fixAccuracy: 5,
-    win: { dates: "", time: null, weekdays: [], sun: null, season: null }
+    win: { dates: "", time: null, weekdays: [], sun: null, season: null },
+    bonusXp: 0, perk: null   // reward on completion (docs/entry-gates.md); for a storyline on its last checkpoint
   };
 }
 
@@ -684,6 +685,133 @@ const isStoryId = (id) => STO_RE.test(id || "");
 function newStorylineId() {
   const b = crypto.getRandomValues(new Uint8Array(4));
   return "STO-" + [...b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+// ---- entry gates (docs/entry-gates.md): a named spot that opens hidden quests or storylines when the player reaches
+// it, without completing them. A sealed gate (a geolocked quest) travels encrypted together with everything it opens,
+// and the phone can only open it at the spot. The editor is the author's side: it keeps every gate readable and seals
+// on Export, SYNC and signing (ensureSeals). ----
+let gates = [];   // the active pack's gates: {id, name, lat, lng, radiusM, sealed, opens, seal} or {id, raw} (unreadable)
+let selectedGate = null;   // the gate shown in the form (its ID), instead of a quest
+const GTE_RE = /^GTE-[0-9A-F]{8}$/, PERK_ID_RE = /^CP-[0-9A-F]{8}$/;
+// The phone's numbers (docs/entry-gates.md): keep them the same as PipDroid's.
+const GATE_DEFAULT_RADIUS_M = 3, GATE_MAX_RADIUS_M = 50, GATE_MAX_OPENS = 10, GATE_NAME_MAX = 40;
+const SEAL_CELL_M = 4, SEAL_AREA_M = 1000, SEAL_ITER = 150000, M_PER_DEG = 111320;
+const GATE_DISCOVERY_XP = 25, BONUS_XP_MAX = 500, PERK_MAX_SKILLS = 3, PERK_NAME_MAX = 30;
+const SKILLS = ["BARTER", "BIG_GUNS", "ENERGY", "EXPLOSIVES", "LOCKPICK", "MEDICINE", "MELEE", "REPAIR", "SCIENCE",
+  "SMALL_GUNS", "SNEAK", "SPEECH", "UNARMED"];
+const hex8 = () => [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+const newGateId = () => "GTE-" + hex8();
+const newPerkId = () => "CP-" + hex8();
+function blankGate(lat, lng) {
+  return { id: newGateId(), name: "", lat: +lat.toFixed(6), lng: +lng.toFixed(6), radiusM: GATE_DEFAULT_RADIUS_M, sealed: true, opens: [], seal: null };
+}
+const gateReadable = (g) => !g.raw;
+const currentGate = () => gates.find((g) => g.id === selectedGate) || null;
+// The gate that opens a quest (by the quest's ID or by its storyline's), or null.
+function gateOfQuest(q) {
+  return gates.find((g) => gateReadable(g) && (g.opens.includes(q.id) || (isStoryId(q.chainId) && g.opens.includes(q.chainId)))) || null;
+}
+// The gate a quest's walk starts from: a gated single quest, or checkpoint 1 of a gated storyline.
+function gateBefore(q) {
+  const g = gateOfQuest(q);
+  if (!g) return null;
+  if (g.opens.includes(q.id)) return g;
+  return storylineQuests(q.chainId).filter(spotted)[0] === q ? g : null;
+}
+// The quests a gate opens (for a storyline: all of its checkpoints).
+function gateQuests(g) {
+  return quests.filter((q) => g.opens.includes(q.id) || (isStoryId(q.chainId) && g.opens.includes(q.chainId)));
+}
+function gateProblems(g) {
+  if (!gateReadable(g)) return [];
+  const out = [];
+  if (!GTE_RE.test(g.id)) out.push("Gate ID must be GTE- followed by 8 uppercase hex characters");
+  if (!String(g.name || "").trim() || g.name.trim().length > GATE_NAME_MAX) out.push("Gate name: 1 to " + GATE_NAME_MAX + " characters");
+  if (!(g.lat >= -90 && g.lat <= 90 && g.lng >= -180 && g.lng <= 180)) out.push("The gate needs a spot on the map");
+  if (!(g.radiusM >= 1 && g.radiusM <= GATE_MAX_RADIUS_M)) out.push("Gate radius: 1 to " + GATE_MAX_RADIUS_M + " m");
+  if (!g.opens.length || g.opens.length > GATE_MAX_OPENS) out.push("A gate opens 1 to " + GATE_MAX_OPENS + " quests or storylines");
+  const known = new Set([...quests.map((q) => q.id), ...storyIdsIn(quests)]);
+  if (g.opens.some((id) => !known.has(id))) out.push("A gate can only open quests and storylines of its own pack");
+  g.opens.forEach((id) => {
+    if (gates.some((o) => o !== g && gateReadable(o) && o.opens.includes(id))) out.push("Another gate already opens " + (storyNames[id] || id));
+    const q = quests.find((x) => x.id === id);
+    if (q && isStoryId(q.chainId)) out.push("\"" + (q.title || q.id) + "\" is in a storyline: let the gate open the storyline");
+  });
+  return out;
+}
+// Bonus XP and the community perk of a quest (part of problems()).
+function rewardProblems(q) {
+  const out = [], b = Number(q.bonusXp || 0);
+  if (!(Number.isInteger(b) && b >= 0 && b <= BONUS_XP_MAX)) out.push("Bonus XP: a whole number from 0 to " + BONUS_XP_MAX);
+  const last = !isStoryId(q.chainId) || storylineQuests(q.chainId).slice(-1)[0] === q;
+  if ((b > 0 || q.perk) && !last) out.push("Bonus XP and a perk go on the storyline's last checkpoint");
+  if (q.perk) {
+    const sk = q.perk.skills || [];
+    if (!PERK_ID_RE.test(q.perk.id || "")) out.push("Perk ID must be CP- followed by 8 uppercase hex characters");
+    if (!String(q.perk.name || "").trim() || q.perk.name.trim().length > PERK_NAME_MAX) out.push("Perk name: 1 to " + PERK_NAME_MAX + " characters");
+    if (!sk.length || sk.length > PERK_MAX_SKILLS || new Set(sk).size !== sk.length || sk.some((x) => !SKILLS.includes(x))) {
+      out.push("A perk buffs 1 to " + PERK_MAX_SKILLS + " different skills (+1 each)");
+    }
+  }
+  return out;
+}
+// The cell of a position on a grid of s-metre cells. The phone computes the same (docs/entry-gates.md).
+function sealCell(lat, lng, s) {
+  const dLat = s / M_PER_DEG;
+  const i = Math.floor(lat / dLat);
+  const dLng = s / (M_PER_DEG * Math.cos((i + 0.5) * dLat * Math.PI / 180));
+  return { i, j: Math.floor(lng / dLng) };
+}
+const toB64 = (bytes) => { let t = ""; new Uint8Array(bytes).forEach((x) => { t += String.fromCharCode(x); }); return btoa(t); };
+const canSeal = () => !!(window.crypto && crypto.subtle);
+// The sealed record of a plaintext for gate {id} at a spot: PBKDF2-HMAC-SHA256 over "GTE-id|i|j" -> AES-256-GCM.
+async function sealRecord(id, plain, lat, lng, salt, iv, iter = SEAL_ITER) {
+  const c = sealCell(lat, lng, SEAL_CELL_M), a = sealCell(lat, lng, SEAL_AREA_M);
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(id + "|" + c.i + "|" + c.j), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: iter }, base,
+    { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const box = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plain));
+  return { v: 1, area: sha256Hex(id + "|" + a.i + "|" + a.j), cellM: SEAL_CELL_M, iter, salt: toB64(salt), iv: toB64(iv), box: toB64(box) };
+}
+// What a sealed gate carries: the gate itself, the entries of the quests it opens, their storylines.
+function gateContent(g) {
+  const qs = gateQuests(g);
+  return { gate: { name: g.name.trim(), lat: g.lat, lng: g.lng, radiusM: Number(g.radiusM), opens: [...g.opens] },
+    quests: qs.map(toEntry).map(({ researchNotes, ...e }) => e),
+    storylines: [...new Set(qs.map((q) => q.chainId).filter(isStoryId))].map(storylineRecord) };
+}
+const gatePrint = (g) => JSON.stringify(sortKeys(gateContent(g)));
+// Seals the active pack's sealed gates whose content changed since they were last sealed (fresh salt and iv).
+// Unchanged gates keep their box, so the pack and its signature stay the same. Needs crypto.subtle.
+async function ensureSeals() {
+  for (const g of gates) {
+    if (!gateReadable(g) || !g.sealed) continue;
+    const plain = gatePrint(g);
+    if (g.seal && g.seal.print === plain) continue;
+    if (g.seal && g.seal.print === null) { g.seal.print = plain; continue; }   // loaded with its box: keep that box
+    if (!canSeal()) throw new Error("this browser cannot seal gates (no crypto.subtle): use the Mac or iPad app");
+    const rec = await sealRecord(g.id, plain, g.lat, g.lng, crypto.getRandomValues(new Uint8Array(16)), crypto.getRandomValues(new Uint8Array(12)));
+    g.seal = { print: plain, ...rec };
+  }
+}
+// The pack's record of a gate as it travels. snapshot: a sealed gate as its content (stable for change detection).
+function gateRecord(g, snapshot = false) {
+  if (!gateReadable(g)) return g.raw;
+  if (!g.sealed) return { id: g.id, name: g.name.trim(), lat: g.lat, lng: g.lng, radiusM: Number(g.radiusM), opens: [...g.opens] };
+  if (snapshot) return { id: g.id, sealedContent: gatePrint(g) };
+  if (!g.seal || g.seal.print !== gatePrint(g)) throw new Error("gate \"" + (g.name || g.id) + "\" is not sealed yet: try again");
+  const { print, ...sealed } = g.seal;
+  return { id: g.id, sealed };
+}
+// A gate from a pack's record; for sealed ones with an author copy ("plain") the quests come along (pack quests).
+function gateFromRecord(r) {
+  if (!r || !GTE_RE.test(r.id || "")) return null;
+  if (r.sealed && !r.plain) return { id: r.id, raw: { id: r.id, sealed: r.sealed } };   // someone else's: kept as it is
+  const src = r.sealed ? r.plain.gate || {} : r;
+  return { id: r.id, name: src.name || "", lat: src.lat, lng: src.lng, radiusM: src.radiusM ?? GATE_DEFAULT_RADIUS_M,
+    sealed: !!r.sealed, opens: Array.isArray(src.opens) ? [...src.opens] : [],
+    seal: r.sealed ? { print: null, ...r.sealed } : null };
 }
 // Quests of a storyline in step order.
 function storylineQuests(id) {
@@ -765,6 +893,7 @@ function problems(q) {
   if (!(q.difficulty >= 1 && q.difficulty <= 5 && q.terrain >= 1 && q.terrain <= 5)) out.push("Difficulty and terrain are 1 to 5");
   if (q.chainId.trim() && !(Number(q.chainIndex) >= 1)) out.push("A storyline needs a checkpoint number of 1 or more");
   if (q.chainIndex !== "" && !q.chainId.trim()) out.push("A checkpoint number needs a storyline name");
+  out.push(...rewardProblems(q));
   return out;
 }
 
@@ -827,21 +956,28 @@ function storeJourneys(pts, r) {
   });
   autosave();
 }
-// The journey as exported, or null.
-function journeyFor(q) {
-  if (!q.journey || !isStoryId(q.chainId)) return null;
+// Where the walk into a quest starts: its entry gate (a gated single quest, or checkpoint 1 of a gated storyline), or
+// the storyline's checkpoint before it. Null: the quest has no walk (a single quest, or a storyline's first checkpoint).
+function journeyPrev(q) {
+  if (!spotted(q)) return null;
+  const g = gateBefore(q);
+  if (g) return g;
+  if (!isStoryId(q.chainId)) return null;
   const seq = storylineQuests(q.chainId).filter(spotted);
   const i = seq.indexOf(q);
-  if (i < 1 || q.journey.key !== journeyKey(seq[i - 1], q)) return null;
+  return i >= 1 ? seq[i - 1] : null;
+}
+// The journey as exported, or null.
+function journeyFor(q) {
+  if (!q.journey) return null;
+  const prev = journeyPrev(q);
+  if (!prev || q.journey.key !== journeyKey(prev, q)) return null;
   const { distanceM, climbM, waterCrossings } = q.journey;
   return { distanceM, climbM, waterCrossings };
 }
 // How many walks in the project have no measured journey yet.
 function journeysMissing() {
-  return quests.filter((q) => isStoryId(q.chainId) && spotted(q)).filter((q) => {
-    const seq = storylineQuests(q.chainId).filter(spotted);
-    return seq.indexOf(q) > 0 && !journeyFor(q);
-  }).length;
+  return quests.filter((q) => journeyPrev(q) && !journeyFor(q)).length;
 }
 
 // A quest counts as the author's when its author is the phone's callsign, or when it has no author yet.
@@ -853,8 +989,7 @@ function isMineQuest(q) { const a = String(q.author || "").trim(); return !a || 
 // The journeys the author's storyline quests should have (not the first checkpoint), and the ones the phone lacks.
 function journeyWarnings() {
   const mine = isMineQuest;
-  const want = quests.filter((q) => isStoryId(q.chainId) && spotted(q) && mine(q))
-    .filter((q) => storylineQuests(q.chainId).filter(spotted).indexOf(q) > 0);
+  const want = quests.filter((q) => mine(q) && journeyPrev(q));
   const onPhone = new Map(overview.map((o) => [o.id, o]));   // missing fields: the phone is too old to say
   const same = (a, b) => a.distanceM === b.distanceM && a.climbM === b.climbM && a.waterCrossings === b.waterCrossings;
   const measured = want.filter((q) => journeyFor(q));
@@ -882,6 +1017,8 @@ function toEntry(q) {
   if (String(q.fixAccuracy).trim() !== "") e.fixAccuracy = Number(q.fixAccuracy);
   const g = gateOf(q);
   if (!(g.geo && g.code)) e.gate = g;
+  if (Number(q.bonusXp) > 0) e.bonusXp = Number(q.bonusXp);
+  if (q.perk) e.perk = { id: q.perk.id, name: String(q.perk.name || "").trim(), skills: [...(q.perk.skills || [])] };
   return e;
 }
 
@@ -895,7 +1032,7 @@ let projectPacks = {};   // the packs that are not active: name -> {quests, stor
 let packMeta = { sig: "", authorId: "", authorName: "", published: false, testing: false, key: "", fp: "", signedContent: null };   // the active pack's signing state
 let packNotes = null;   // the active pack's notes: the pack's "notes" key (an array of strings), kept on import and export
 function projectData() {
-  return { project: 1, title: projectName, name: packName, selected, storyNames, pendingDeletes, syncedSnapshot, savedPack, savedStories,
+  return { project: 1, title: projectName, name: packName, selected, storyNames, gates, pendingDeletes, syncedSnapshot, savedPack, savedStories,
     packs: projectPacks, pendingPackRenames, pendingPackRemovals, notes: packNotes, meta: packMeta, phoneSeen,
     quests: quests.map(({ code, ...q }) => q),   // code omitted on purpose
     elevations: Object.fromEntries(elevCache) };   // elevation of each spot looked up so far: the project keeps them
@@ -934,7 +1071,7 @@ function applyProjectData(d) {
     others[name] = { quests: qs, storyNames: Object.assign({}, old.storyNames || {}, pickNames(storyAll, qs)),
       synced: typeof old.synced === "string" ? old.synced : null, saved: typeof old.saved === "string" ? old.saved : null,
       savedStories: old.savedStories && typeof old.savedStories === "object" ? old.savedStories : {}, meta: old.meta ?? null,
-      notes: Array.isArray(old.notes) ? old.notes : null };
+      notes: Array.isArray(old.notes) ? old.notes : null, gates: Array.isArray(old.gates) ? old.gates : [] };
   });
   packName = active;
   packNotes = Array.isArray(d.notes) ? d.notes : null;
@@ -944,6 +1081,8 @@ function applyProjectData(d) {
   projectName = typeof d.title === "string" ? d.title : active;
   quests = groups[active] || [];
   storyNames = activeNames;
+  gates = Array.isArray(d.gates) ? d.gates : [];
+  selectedGate = null;
   projectPacks = others;
   pendingDeletes = d.pendingDeletes && Array.isArray(d.pendingDeletes.quests) ? d.pendingDeletes : { quests: [], storylines: [] };
   syncedSnapshot = typeof d.syncedSnapshot === "string" ? d.syncedSnapshot : null;
@@ -1013,7 +1152,13 @@ function renderList() {
     const loose = quests.map((q, i) => [q, i]).filter(([q]) => !isStoryId(q.chainId));
     if (loose.length) html += `<div class="storyHead">NO STORYLINE</div>` + loose.map(([q, i]) => row(q, i)).join("");
   }
+  if (gates.length) {
+    html = `<div class="storyHead">ENTRY GATES</div>` + gates.map((g) => `<div class="${g.id === selectedGate ? "sel" : ""}" data-gate="${esc(g.id)}">` +
+      `${esc(gateReadable(g) ? g.name || "(unnamed gate)" : "(sealed gate of another author)")}` +
+      `<div class="muted">${esc(g.id)}${g.sealed || !gateReadable(g) ? " · sealed" : ""}${gateReadable(g) ? " · opens " + g.opens.length : ""}</div></div>`).join("") + html;
+  }
   $("list").innerHTML = html || '<div class="muted" style="padding:8px">No quests yet. Use New quest or Import pack.</div>';
+  $("list").querySelectorAll("div[data-gate]").forEach((el) => el.onclick = () => selectGate(el.dataset.gate));
   let dragQ = null;   // the quest being dragged in the storyline list
   $("list").querySelectorAll("div[data-i]").forEach((el) => {
     const q = quests[Number(el.dataset.i)];
@@ -1120,8 +1265,165 @@ function renderMarkers() {
       }
     });
   }
+  renderGateMarkers();
 }
 const o_hasPlace = (o) => Number.isFinite(o.lat) && Number.isFinite(o.lng);
+
+// ---- entry gates on the map and in the form ----
+// The quest form's entry gate line: the gate that opens this quest (or its storyline), or a button to make one.
+function questGateHtml(q) {
+  const g = gateOfQuest(q), story = isStoryId(q.chainId);
+  return '<label class="secTitle">ENTRY GATE</label>' + (g
+    ? `<div>Opened by <a href="#" id="f_gateLink">${esc(g.name || g.id)}</a>${g.sealed ? " (sealed)" : ""}${story ? " (the storyline)" : ""}.</div>`
+    : `<div><button id="f_newGate" type="button">New entry gate</button></div><div class="muted">Hides this ${story ? "storyline" : "quest"} until a player reaches the gate.</div>`);
+}
+// Bonus XP and the community perk: on a single quest, or on a storyline's last checkpoint.
+function questRewardHtml(q) {
+  const last = !isStoryId(q.chainId) || storylineQuests(q.chainId).slice(-1)[0] === q;
+  if (!last) return '<label class="secTitle">REWARD</label><div class="muted">Bonus XP and a community perk go on the storyline\'s last checkpoint.</div>';
+  const p = q.perk, sk = p ? p.skills || [] : [];
+  const skillSel = (k) => `<select id="f_perk_s${k}"><option value="">${k ? "(none)" : "(pick a skill)"}</option>` +
+    SKILLS.map((x) => `<option value="${x}" ${sk[k] === x ? "selected" : ""}>${x.replace("_", " ")}</option>`).join("") + "</select>";
+  return '<label class="secTitle">REWARD</label>' +
+    field("Bonus XP (0 to " + BONUS_XP_MAX + ", on completion)", "f_bonus", q.bonusXp || 0, "number", 'min="0" max="' + BONUS_XP_MAX + '" step="1"') +
+    `<label style="margin-top:8px"><input id="f_perk_on" type="checkbox" ${p ? "checked" : ""} style="width:auto"> Community perk</label>` +
+    `<div id="f_perkBox" style="${p ? "" : "display:none"}">` +
+    field("Perk name", "f_perk_name", p ? p.name : "", "text", 'maxlength="' + PERK_NAME_MAX + '"') +
+    `<label>Skills (+1 each, up to ${PERK_MAX_SKILLS})</label>${[0, 1, 2].map(skillSel).join("")}</div>`;
+}
+function bindQuestGateAndReward(q) {
+  if (!q) return;
+  const link = $("f_gateLink");
+  if (link) link.onclick = (e) => { e.preventDefault(); const g = gateOfQuest(q); if (g) selectGate(g.id); };
+  const make = $("f_newGate");
+  if (make) make.onclick = () => {
+    const open = isStoryId(q.chainId) ? q.chainId : q.id;
+    const first = isStoryId(q.chainId) ? storylineQuests(q.chainId).filter(spotted)[0] || q : q;
+    const spot = spotted(first) ? first : map.getCenter();
+    addGate(spot.lat + 0.0003, spot.lng, [open], isStoryId(q.chainId) ? storyNames[q.chainId] : q.title);   // about 30 m north
+  };
+  const done = () => { renderList(); refreshProblems(); scheduleMeasure(); };
+  const bonus = $("f_bonus");
+  if (bonus) bonus.oninput = () => { q.bonusXp = bonus.value === "" ? 0 : Number(bonus.value); done(); };
+  const on = $("f_perk_on");
+  if (on) on.onchange = () => {
+    q.perk = on.checked ? (q.perk || { id: newPerkId(), name: "", skills: [] }) : null;
+    $("f_perkBox").style.display = on.checked ? "" : "none";
+    done();
+  };
+  const name = $("f_perk_name");
+  if (name) name.oninput = () => { if (q.perk) { q.perk.name = name.value; done(); } };
+  [0, 1, 2].forEach((k) => {
+    const el = $("f_perk_s" + k);
+    if (el) el.onchange = () => {
+      if (!q.perk) return;
+      q.perk.skills = [0, 1, 2].map((x) => $("f_perk_s" + x).value).filter(Boolean);
+      done();
+    };
+  });
+}
+// A gate marker: an arch, filled for a visible gate, dashed outline for a sealed one. Its foot is on the gate's spot.
+function gateIcon(fill, sealed, sel) {
+  const k = sel ? 1.4 : 1, pad = 3, w = 18 * k, h = 22 * k, W = w + 2 * pad, H = h + 2 * pad;
+  const r = w / 2, x0 = pad, x1 = pad + w, top = pad + r, foot = pad + h;
+  const arch = `M${x0} ${foot} L${x0} ${top} A${r} ${r} 0 0 1 ${x1} ${top} L${x1} ${foot} Z`;
+  const door = `M${pad + w * 0.3} ${foot} L${pad + w * 0.3} ${top + r * 0.2} A${w * 0.2} ${w * 0.2} 0 0 1 ${pad + w * 0.7} ${top + r * 0.2} L${pad + w * 0.7} ${foot} Z`;
+  const ink = document.body.classList.contains("pipboy") ? themeVar("--ink") : "#fff";
+  const body = sealed
+    ? `<path d="${arch}" fill="${ink}" fill-opacity="0.6" stroke="${fill}" stroke-width="2" stroke-dasharray="3 2"/><path d="${door}" fill="${fill}" fill-opacity="0.5"/>`
+    : `<path d="${arch}" fill="${fill}"/><path d="${door}" fill="${ink}"/>`;
+  return L.divIcon({ className: "questIcon", html: `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}</svg>`,
+    iconSize: [W, H], iconAnchor: [W / 2, foot], tooltipAnchor: [0, -h / 2] });
+}
+// The active pack's gates: the marker, the radius around its spot, and a dashed line to each quest it leads to.
+function renderGateMarkers() {
+  gates.filter(gateReadable).filter((g) => Number.isFinite(g.lat) && Number.isFinite(g.lng)).forEach((g) => {
+    const sel = g.id === selectedGate, color = markerColor(sel, true);
+    L.circle([g.lat, g.lng], { radius: Number(g.radiusM) || GATE_DEFAULT_RADIUS_M, color, weight: 1, dashArray: "3 3", fillOpacity: 0.1, interactive: false }).addTo(markers);
+    gateQuests(g).filter((q) => gateBefore(q)).forEach((q) => {
+      L.polyline([[g.lat, g.lng], [q.lat, q.lng]], { color, weight: 1.5, dashArray: "4 6", interactive: false }).addTo(markers);
+    });
+    const m = L.marker([g.lat, g.lng], { icon: gateIcon(color, g.sealed, sel), zIndexOffset: sel ? 1100 : 500 }).addTo(markers);
+    m.bindTooltip(esc("Gate: " + (g.name || g.id) + (g.sealed ? " (sealed)" : "")));
+    m.on("click", (ev) => { L.DomEvent.stopPropagation(ev); selectGate(g.id); });
+  });
+}
+function selectGate(id) {
+  selectedGate = id;
+  selected = null;
+  lastQuestTapAt = Date.now();   // a double tap on the gate marker is not a map double-click (which moves the gate)
+  refreshAll();
+}
+// A new gate at {lat, lng}, opening {opens} (IDs), shown in the form.
+function addGate(lat, lng, opens, name) {
+  const g = blankGate(lat, lng);
+  g.opens = opens;
+  g.name = (name || "").slice(0, GATE_NAME_MAX);
+  gates.push(g);
+  selectGate(g.id);
+  setStatus("Entry gate made. Double-click the map to put it where players should discover what it opens.");
+  return g;
+}
+$("newGate").onclick = () => { const c = map.getCenter(); addGate(c.lat, c.lng, [], ""); };
+// The gate's form: name, spot, radius, sealed, what it opens.
+function renderGateForm() {
+  const g = currentGate();
+  $("f_title").value = ""; $("f_title").disabled = true;
+  $("f_id").textContent = g.id;
+  $("f_newid").disabled = true;
+  if (!gateReadable(g)) {
+    $("form").innerHTML = '<p class="muted">A sealed gate of another author: it travels in this pack as it is, and only a player at its spot can open it.</p>' +
+      '<button id="g_delete" type="button" class="danger">Remove from pack</button>';
+    $("g_delete").onclick = () => deleteGate(g);
+    return;
+  }
+  const probs = gateProblems(g);
+  const loose = quests.filter((q) => !isStoryId(q.chainId));
+  const opt = (id, label) => `<label style="margin-top:2px"><input type="checkbox" class="g_open" value="${esc(id)}" ${g.opens.includes(id) ? "checked" : ""} style="width:auto"> ${esc(label)}</label>`;
+  $("form").innerHTML = `
+    <div class="fcol">
+      <label class="secTitle">ENTRY GATE</label>
+      <div class="msg ${probs.length ? "err" : "ok"}" id="g_msg">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
+      ${field("Name (the player sees it on discovery)", "g_name", g.name, "text", 'maxlength="' + GATE_NAME_MAX + '"')}
+      <div class="coords"><span class="muted">Lat</span><input id="g_lat" type="number" step="0.000001" value="${esc(g.lat)}">
+        <span class="muted">Lng</span><input id="g_lng" type="number" step="0.000001" value="${esc(g.lng)}"></div>
+      <div class="muted">Double-click the map to move the gate.</div>
+      ${field("Radius (m)", "g_radius", g.radiusM, "number", 'min="1" max="' + GATE_MAX_RADIUS_M + '" step="1"')}
+      <label style="margin-top:8px"><input id="g_sealed" type="checkbox" ${g.sealed ? "checked" : ""} style="width:auto"> Sealed (geolocked)</label>
+      <div class="muted">${g.sealed
+        ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery."
+        : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery."}</div>
+      <label class="secTitle">OPENS</label>
+      ${storyIdsIn(quests).map((id) => opt(id, "Storyline: " + (storyNames[id] || id))).join("")}
+      ${loose.map((q) => opt(q.id, "Quest: " + (q.title || q.id))).join("")}
+      ${!storyIdsIn(quests).length && !loose.length ? '<div class="muted">This pack has no quests yet.</div>' : ""}
+      <div class="muted">Entering the gate never completes a quest: the quest keeps its own check. A storyline opens at its first checkpoint.</div>
+      <button id="g_delete" type="button" class="danger" style="margin-top:12px">Delete gate</button>
+    </div>`;
+  const changed = () => {
+    const p = gateProblems(g), m = $("g_msg");
+    m.className = "msg " + (p.length ? "err" : "ok");
+    m.innerHTML = p.length ? p.map(esc).join("<br>") : "Ready to export.";
+    renderMarkers(); renderList(); scheduleMeasure(); autosave();
+  };
+  $("g_name").oninput = () => { g.name = $("g_name").value; changed(); };
+  $("g_lat").onchange = () => { g.lat = Number($("g_lat").value); changed(); };
+  $("g_lng").onchange = () => { g.lng = Number($("g_lng").value); changed(); };
+  $("g_radius").oninput = () => { g.radiusM = Number($("g_radius").value); changed(); };
+  $("g_sealed").onchange = () => { g.sealed = $("g_sealed").checked; renderGateForm(); changed(); };
+  document.querySelectorAll(".g_open").forEach((el) => el.onchange = () => {
+    g.opens = el.checked ? [...new Set([...g.opens, el.value])] : g.opens.filter((x) => x !== el.value);
+    renderGateForm(); changed();
+  });
+  $("g_delete").onclick = () => deleteGate(g);
+}
+function deleteGate(g) {
+  if (!confirm("Delete the gate \"" + (g.name || g.id) + "\"? What it opens becomes visible again (SYNC sends that).")) return;
+  gates = gates.filter((x) => x !== g);
+  selectedGate = null;
+  refreshAll();
+  setStatus("Gate deleted.");
+}
 
 // ---- form ----
 // The form's section tabs: Completion (required, the default) and Availability (optional). The choice is kept.
@@ -1141,6 +1443,7 @@ const MOON_PHASES = [["new", "new moon"], ["waxing-crescent", "waxing crescent"]
 
 function renderForm() {
   renderStoryPanel();
+  if (currentGate()) { renderGateForm(); return; }
   const title = $("f_title");   // the title sits in the Save quest bar
   title.disabled = selected === null;
   const wanted = selected === null ? "" : quests[selected].title;
@@ -1191,6 +1494,8 @@ function renderForm() {
       </div>
 
       ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
+      ${questGateHtml(q)}
+      ${questRewardHtml(q)}
       </div>
       <div class="winBox tabPanel" data-tab="availability" style="${formTab === 'availability' ? '' : 'display:none'}">
         <details class="grp"><summary>Dates</summary>
@@ -1270,6 +1575,7 @@ function bindForm() {
   bind("f_lat", "lat", Number); bind("f_lng", "lng", Number);
   ["f_lat", "f_lng"].forEach((id) => { const el = $(id); if (el) el.onchange = () => { const q = quests[selected]; if (q) noteRecentSpot(q.lat, q.lng); }; });
   bind("f_acc", "fixAccuracy");
+  bindQuestGateAndReward(q());
   // Checkpoint: changes only on Enter. The quest takes the new number and the quest that had it takes this one's
   // old number (a swap). Numbers stay 1..N in the storyline, so gaps and duplicates cannot happen.
   const stepEl = $("f_step");
@@ -1382,6 +1688,7 @@ function refreshProblems() {
 // edit: a new quest, which opens the form. In the selected-quest view the map pans to the quest (same zoom).
 function select(i, edit = false) {
   if (edit) setFormHidden(false);
+  selectedGate = null;
   selected = i;
   focusStory = null;   // the storyline panel and list follow the quest again
   refreshAll();
@@ -1420,6 +1727,12 @@ function showRecentSpot() {
 }
 $("recentSpot").onclick = () => map.setView([Number($("recentSpot").dataset.lat), Number($("recentSpot").dataset.lng)], 18);
 map.on("dblclick", (e) => {
+  const g = currentGate();
+  if (g && gateReadable(g)) {   // the gate in the form moves to the spot
+    g.lat = +e.latlng.lat.toFixed(6); g.lng = +e.latlng.lng.toFixed(6);
+    renderForm(); renderMarkers(); scheduleMeasure(); autosave();
+    return;
+  }
   if (selected === null) return;
   if (Date.now() - lastQuestTapAt < 600) return;   // a double tap on a marker (redrawn after the first tap) is a zoom, not a move
   quests[selected].lat = +e.latlng.lat.toFixed(6);
@@ -1457,8 +1770,13 @@ function packFromPackObject(pack, label) {
   if (pack.pack !== PACK_VERSION || !Array.isArray(pack.quests)) throw new Error("not a version " + PACK_VERSION + " quest pack");
   const name = pack.name || label;
   const names = {};
-  (pack.storylines || []).forEach((st) => { if (st && isStoryId(st.id)) names[st.id] = st.name || st.id; });
-  const qs = pack.quests.map((p) => ({
+  const gatesIn = (Array.isArray(pack.gates) ? pack.gates : []).map(gateFromRecord).filter(Boolean);
+  // a sealed gate's author copy carries the quests and storylines it opens: they belong to the pack like the rest
+  const plainCopies = (Array.isArray(pack.gates) ? pack.gates : []).filter((r) => r && r.sealed && r.plain);
+  const entries = [...pack.quests, ...plainCopies.flatMap((r) => Array.isArray(r.plain.quests) ? r.plain.quests : [])];
+  [...(pack.storylines || []), ...plainCopies.flatMap((r) => r.plain.storylines || [])]
+    .forEach((st) => { if (st && isStoryId(st.id)) names[st.id] = st.name || st.id; });
+  const qs = entries.map((p) => ({
     id: p.id || "", title: p.title || "", description: p.description || "", author: p.author || "", authorId: p.authorId || "",
     researchNotes: typeof p.researchNotes === "string" ? p.researchNotes : "",
     difficulty: p.difficulty ?? 1.5, terrain: p.terrain ?? 1.5, lat: p.lat, lng: p.lng,
@@ -1468,28 +1786,33 @@ function packFromPackObject(pack, label) {
     win: winFromRule(p.windowRule),
     moon: p.windowRule?.moon ? { phase: p.windowRule.moon.phase || "full",
       toleranceHours: p.windowRule.moon.toleranceHours ?? 0, night: p.windowRule.moon.night ?? true } : null,
-    fixAccuracy: p.fixAccuracy ?? ""
+    fixAccuracy: p.fixAccuracy ?? "",
+    bonusXp: Number(p.bonusXp) || 0,
+    perk: p.perk && typeof p.perk === "object" ? { id: p.perk.id || newPerkId(), name: p.perk.name || "", skills: Array.isArray(p.perk.skills) ? [...p.perk.skills] : [] } : null
   }));
   const meta = { sig: typeof pack.sig === "string" ? pack.sig : "", authorId: pack.author?.pid || "",
     authorName: pack.author?.name || "", published: pack.published === true, testing: pack.testing === true,
     key: pack.author?.key || "", fp: pack.author?.fp || "", signedContent: null };
   // a journey (distance, climb, water crossings) belongs to the walk into its quest: it keeps its key, the two spots
   // it joins, so it stays valid while they are unchanged. The pack's journey was written only when it was valid.
+  // the walk into a gated single quest or a gated storyline's first checkpoint starts at its gate
   qs.forEach((q, i) => {
-    const jp = pack.quests[i]?.journey;
-    if (!jp || !isStoryId(q.chainId)) return;
-    const seq = qs.filter((x) => x.chainId === q.chainId).sort((a, b) => Number(a.chainIndex) - Number(b.chainIndex)).filter(spotted);
+    const jp = entries[i]?.journey;
+    if (!jp || !spotted(q)) return;
+    const seq = isStoryId(q.chainId) ? qs.filter((x) => x.chainId === q.chainId).sort((a, b) => Number(a.chainIndex) - Number(b.chainIndex)).filter(spotted) : [q];
     const k = seq.indexOf(q);
-    if (k < 1) return;
-    q.journey = { key: journeyKey(seq[k - 1], q), distanceM: jp.distanceM, climbM: jp.climbM, waterCrossings: jp.waterCrossings };
+    const gate = k === 0 ? gatesIn.find((g) => gateReadable(g) && (g.opens.includes(q.id) || g.opens.includes(q.chainId))) : null;
+    const prev = k >= 1 ? seq[k - 1] : gate;
+    if (!prev) return;
+    q.journey = { key: journeyKey(prev, q), distanceM: jp.distanceM, climbM: jp.climbM, waterCrossings: jp.waterCrossings };
   });
-  return { name, quests: qs, storyNames: names, notes: Array.isArray(pack.notes) ? pack.notes : null, meta };
+  return { name, quests: qs, storyNames: names, notes: Array.isArray(pack.notes) ? pack.notes : null, meta, gates: gatesIn };
 }
 // Puts a pack into the project under its name and makes it the active pack. It counts as saved and synced (it came
 // from the phone or a file).
-function installPack(name, qs, names, notes = null, meta = null) {
-  if (name === packName) { quests = qs; storyNames = names; packNotes = notes; packMeta = meta || defaultMeta(); selected = quests.length ? 0 : null; }
-  else { projectPacks[name] = { quests: qs, storyNames: names, synced: null, saved: null, savedStories: {}, notes, meta }; switchPack(name); }
+function installPack(name, qs, names, notes = null, meta = null, gatesIn = []) {
+  if (name === packName) { quests = qs; storyNames = names; packNotes = notes; packMeta = meta || defaultMeta(); gates = gatesIn; selectedGate = null; selected = quests.length ? 0 : null; }
+  else { projectPacks[name] = { quests: qs, storyNames: names, synced: null, saved: null, savedStories: {}, notes, meta, gates: gatesIn }; switchPack(name); }
   resetJourneyBaseline();
   if (packMeta.sig) packMeta.signedContent = packSnapshot();   // a signed file is taken as signed (its signature is not checked here yet)
   syncedSnapshot = packSnapshot();
@@ -1501,7 +1824,7 @@ function installPack(name, qs, names, notes = null, meta = null) {
 }
 function loadPackObject(pack, label) {
   const loaded = packFromPackObject(pack, label);
-  installPack(loaded.name, loaded.quests, loaded.storyNames, loaded.notes, loaded.meta);
+  installPack(loaded.name, loaded.quests, loaded.storyNames, loaded.notes, loaded.meta, loaded.gates);
   return loaded.quests.length;
 }
 
@@ -1536,7 +1859,8 @@ async function phoneUpsert(pack) {
 // Checks every quest and returns the pack to write, or throws listing what to fix.
 // focusBad: when a quest is invalid, select it (an action such as Sync). The status check passes false,
 // so that saving or showing the status never moves the selection.
-function buildPack(focusBad = true) {
+// snapshot: sealed gates as their readable content instead of their box (packSnapshot: stable change detection).
+function buildPack(focusBad = true, snapshot = false) {
   const bad = quests.map((q, i) => [i, problems(q)]).filter(([, p]) => p.length);
   if (bad.length) {
     if (focusBad) { selected = bad[0][0]; refreshAll(); }
@@ -1547,10 +1871,20 @@ function buildPack(focusBad = true) {
   if (broken.length) {
     throw new Error("Storyline checkpoints must be 1..N without gaps or duplicates: " + broken.map((id) => storyNames[id] || id).join(", "));
   }
-  const storylines = ids.map((id) => ({
+  const badGates = gates.filter((g) => gateProblems(g).length);
+  if (badGates.length) {
+    if (focusBad) { selectedGate = badGates[0].id; refreshAll(); }
+    throw new Error("Fix " + badGates.length + " gate(s) before exporting: " + badGates.map((g) => g.name || g.id).join(", "));
+  }
+  // what a sealed gate opens travels inside its box, not in the plain lists
+  const inBox = new Set(), storiesInBox = new Set();
+  gates.filter((g) => gateReadable(g) && g.sealed).forEach((g) => g.opens.forEach((id) => (isStoryId(id) ? storiesInBox : inBox).add(id)));
+  const plainQuests = quests.filter((q) => !inBox.has(q.id) && !storiesInBox.has(q.chainId));
+  const storylines = ids.filter((id) => !storiesInBox.has(id)).map((id) => ({
     id, name: storyNames[id] || id, quests: storylineQuests(id).map((q) => q.id), digest: storylineDigest(id)
   }));
-  const out = { pack: PACK_VERSION, name: packName || "Quest pack", quests: quests.map(toEntry), storylines };
+  const out = { pack: PACK_VERSION, name: packName || "Quest pack", quests: plainQuests.map(toEntry), storylines };
+  if (gates.length) out.gates = gates.map((g) => gateRecord(g, snapshot));
   if (Array.isArray(packNotes) && packNotes.length) out.notes = packNotes;   // the pack keeps its notes
   if (packMeta.sig) {
     const author = { name: packMeta.authorName, pid: packMeta.authorId };
@@ -1573,9 +1907,9 @@ function saveFile(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-$("export").onclick = () => {
+$("export").onclick = async () => {
   let pack;
-  try { pack = buildPack(); } catch (err) { setStatus(err.message); return; }
+  try { await ensureSeals(); pack = buildPack(); autosave(); } catch (err) { setStatus(err.message); return; }
   saveFile((packName || "quests").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() + ".pack.json", JSON.stringify(pack, null, 2) + "\n");
   const missing = journeysMissing();
   setStatus("Exported " + quests.length + " quest(s)." + (missing ? " " + missing + " walk(s) have no journey yet: open their storyline's route so the walk is measured." : ""));
@@ -1881,18 +2215,22 @@ const WALK_KMH = 4;
 const XP_PER_HOUR = 100;
 const XP_PER_M_CLIMB = 10;
 const XP_PER_WATER = 15;
-function xpEstimateHtml(r) {
+// extra: {discovery, bonus}: an entry gate's discovery XP and the last checkpoint's bonus (docs/entry-gates.md).
+function xpEstimateHtml(r, extra = {}) {
   const hours = r.length / 1000 / WALK_KMH;
   const walk = Math.round(hours * XP_PER_HOUR);
   const climb = r.elevError ? null : Math.round(r.gain * XP_PER_M_CLIMB);
   const water = r.waterCount === null ? null : r.waterCount * XP_PER_WATER;
-  const total = walk + (climb ?? 0) + (water ?? 0);
+  const discovery = extra.discovery || 0, bonus = Math.min(extra.bonus || 0, BONUS_XP_MAX);
+  const total = walk + (climb ?? 0) + (water ?? 0) + discovery + bonus;
   const cell = (v) => v === null ? "-" : String(v);
   return '<div class="big" style="margin-top:10px">XP ESTIMATE</div>' +
     '<table><tr><th>PART</th><th>BASIS</th><th>XP</th></tr>' +
     '<tr><td>Walking</td><td>' + fmtM(r.length) + ' at ' + WALK_KMH + ' km/h = ' + hours.toFixed(2) + ' h &times; ' + XP_PER_HOUR + ' XP/h</td><td>' + walk + '</td></tr>' +
     '<tr><td>Climbing</td><td>+' + Math.round(r.gain) + ' m &times; ' + XP_PER_M_CLIMB + ' XP/m</td><td>' + cell(climb) + '</td></tr>' +
     '<tr><td>Water</td><td>' + (r.waterCount === null ? "not checked" : r.waterCount + " &times; " + XP_PER_WATER + " XP") + '</td><td>' + cell(water) + '</td></tr>' +
+    (discovery ? '<tr><td>Discovery</td><td>entering the gate</td><td>' + discovery + '</td></tr>' : "") +
+    (bonus ? '<tr><td>Bonus</td><td>on the last checkpoint</td><td>' + bonus + '</td></tr>' : "") +
     '<tr><td><b>Total</b></td><td></td><td><b>' + total + '</b></td></tr></table>' +
     '<div class="muted">Checkpoint rewards are earned on the phone and are not in this estimate.</div>';
 }
@@ -1977,7 +2315,9 @@ function scheduleMeasure() {
 async function measureAllJourneys() {
   if (measuring) { scheduleMeasure(); return; }
   const todo = [...new Set(quests.map((q) => q.chainId).filter(isStoryId))].filter((id) => journeyBaseline[id] !== storySig(id));
-  if (!todo.length) return;
+  // the walk from an entry gate to the quest it opens (or its storyline's first checkpoint): measured when missing
+  const gateLegs = quests.filter((q) => gateBefore(q) && spotted(q) && !journeyFor(q));
+  if (!todo.length && !gateLegs.length) return;
   measuring = true;
   let done = 0;
   try {
@@ -1992,6 +2332,14 @@ async function measureAllJourneys() {
       journeyBaseline[id] = sig;
       done++;
     }
+    for (const q of gateLegs) {
+      const g = gateBefore(q);
+      if (!g || journeyFor(q)) continue;
+      setMeasureText("Measuring the walk from gate " + (g.name || g.id) + "...");
+      const pts = [g, q];
+      const r = await computeRoute(pts, () => false);
+      if (r) storeJourneys(pts, r);
+    }
     setMeasureText("Journeys up to date" + (done ? " (" + done + " storyline" + (done === 1 ? "" : "s") + " measured)." : "."));
   } catch (err) {
     setMeasureText("Journeys not measured: " + err.message);
@@ -2001,11 +2349,15 @@ async function measureAllJourneys() {
   renderRoute();   // the route panel shows the new journeys
 }
 
+// A stop in the route table: a quest's title, or "Gate: <name>" for an entry gate.
+const routePointLabel = (p) => (GTE_RE.test(p.id || "") ? "Gate: " + (p.name || p.id) : p.title || "(untitled)");
 function renderRouteNow() {
   const token = ++routeToken;
   const shown = $("phoneStory").value;
   const storyOn = isStoryId(shown);
   const pts = storyOn ? storylineQuests(shown).filter(spotted) : [];
+  const startGate = pts.length ? gateBefore(pts[0]) : null;   // a gated storyline's walk starts at its entry gate
+  if (startGate) pts.unshift(startGate);
   drawRoutes(null);
   const box = $("routeInfo");
   const head = storyOn ? '<div class="muted">' + esc(storylineLabel(shown)) + '</div>' : "";
@@ -2020,7 +2372,7 @@ function renderRouteNow() {
   const journeysLen = pts.slice(1).map((b, i) => haversine(pts[i], b));
   const length = journeysLen.reduce((s, m) => s + m, 0);
   const table = (rows) => '<table><tr><th>JOURNEY</th><th>LENGTH</th><th>ELEV +/-</th><th>WATER</th></tr>' +
-    rows.map((r, i) => '<tr><td>' + esc(pts[i].title || "(untitled)") + ' &rarr; ' + esc(pts[i + 1].title || "(untitled)") + '</td>' +
+    rows.map((r, i) => '<tr><td>' + esc(routePointLabel(pts[i])) + ' &rarr; ' + esc(routePointLabel(pts[i + 1])) + '</td>' +
       '<td>' + fmtM(r.m) + '</td><td>' + r.elev + '</td><td>' + r.water + '</td></tr>').join("") + "</table>";
   box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' journeys</div>' +
     '<div>Length ' + fmtM(length) + '</div><div class="muted">Loading elevation and water...</div>' +
@@ -2043,7 +2395,8 @@ function renderRouteNow() {
       (r.elevError ? "" : profileSvg(r.profile, r.stops)) +
       table(r.journeys.map((l) => ({ m: l.m, elev: r.elevError ? "-" : "+" + Math.round(l.gain) + " / -" + Math.round(l.loss) + " m",
         water: l.water === null ? "-" : l.water })));
-    box.innerHTML += xpEstimateHtml(r);
+    box.innerHTML += xpEstimateHtml(r, { discovery: startGate ? GATE_DISCOVERY_XP : 0,
+      bonus: Number(storylineQuests(shown).slice(-1)[0]?.bonusXp) || 0 });
   }).catch((err) => {
     if (token !== routeToken) return;
     box.innerHTML = head + '<div class="big">ROUTE: ' + pts.length + ' quests, ' + (pts.length - 1) + ' journeys</div>' +
@@ -2080,6 +2433,7 @@ renderPlayer();
 const HEARTBEAT_MS = 10000;
 let phoneState = "", pingFails = 0, heartbeatTimer = null;
 let phoneCallsign = "";
+let phoneFeatures = [];   // what the phone app supports (/api/me "features"), e.g. "gates"
 let phonePid = "";   // the player ID from the phone (PID-XXXXXXXX): the identity of the author; the callsign can change   // the player's callsign on the phone: the author of new quests and of quests with none
 // Two ways to run this page: served by the phone (the gate blocks until the phone answers), or the laptop app
 // (tools/quest-editor-app, window.pdApp is set). In the app the phone is optional and never blocks.
@@ -2162,6 +2516,7 @@ async function fetchCallsign() {
     return;
   }
   phoneCallsign = (me.callsign || "").trim();
+  phoneFeatures = Array.isArray(me.features) ? me.features : [];   // e.g. "gates" (docs/entry-gates.md)
   phonePid = (me.pid || "").trim();
   localStorage.setItem("pdPlayer", JSON.stringify({ name: phoneCallsign, pid: phonePid }));
   renderPlayer();
@@ -2280,7 +2635,7 @@ function collectionName() { return packName || "Editor quests"; }
 // Deleted quests and storylines are remembered here and removed from the phone at the next SYNC.
 let pendingDeletes = { quests: [], storylines: [] };
 let syncedSnapshot = null;   // the editor's pack as it last matched the phone (null = not known)
-function packSnapshot() { try { const { sig, published, author, ...rest } = buildPack(false); return JSON.stringify(sortKeys(rest)); } catch (e) { return null; } }
+function packSnapshot() { try { const { sig, published, author, ...rest } = buildPack(false, true); return JSON.stringify(sortKeys(rest)); } catch (e) { return null; } }
 function unsynced() {
   const count = pendingDeletes.quests.length + pendingDeletes.storylines.length;
   const current = packSnapshot();
@@ -2348,16 +2703,17 @@ let pendingPackRenames = [], pendingPackRemovals = [];   // made in the editor, 
 function packNamesAll() { return [...new Set([packName, ...Object.keys(projectPacks)])]; }
 // Makes {name} the active pack (an empty pack if the project has no pack of that name yet).
 function activatePack(name) {
-  const p = projectPacks[name] || { quests: [], storyNames: {}, synced: null, saved: null, savedStories: {}, notes: null, meta: null };
+  const p = projectPacks[name] || { quests: [], storyNames: {}, synced: null, saved: null, savedStories: {}, notes: null, meta: null, gates: [] };
   delete projectPacks[name];
   packName = name; quests = p.quests; storyNames = p.storyNames; packNotes = p.notes ?? null; packMeta = p.meta ?? defaultMeta();
+  gates = Array.isArray(p.gates) ? p.gates : []; selectedGate = null;
   resetJourneyBaseline();
   syncedSnapshot = p.synced; savedPack = p.saved; savedStories = p.savedStories;
   selected = quests.length ? 0 : null; focusStory = null;
 }
 function switchPack(name) {
   if (name === packName) return;
-  projectPacks[packName] = { quests, storyNames, synced: syncedSnapshot, saved: savedPack, savedStories, notes: packNotes, meta: packMeta };
+  projectPacks[packName] = { quests, storyNames, synced: syncedSnapshot, saved: savedPack, savedStories, notes: packNotes, meta: packMeta, gates };
   activatePack(name);
   refreshAll();
 }
@@ -2382,12 +2738,13 @@ function renderPackList() {
 }
 function storyIdsIn(qs) { return [...new Set(qs.map((q) => q.chainId).filter(isStoryId))]; }
 function projectState() {
-  return JSON.parse(JSON.stringify({ projectName, packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack,
+  return JSON.parse(JSON.stringify({ projectName, packName, quests, storyNames, gates, selected, pendingDeletes, syncedSnapshot, savedPack,
     savedStories, projectPacks, pendingPackRenames, pendingPackRemovals, packNotes, packMeta, phoneSeen }));
 }
 function restoreProjectState(s) {
-  ({ projectName, packName, quests, storyNames, selected, pendingDeletes, syncedSnapshot, savedPack, savedStories,
+  ({ projectName, packName, quests, storyNames, gates, selected, pendingDeletes, syncedSnapshot, savedPack, savedStories,
     projectPacks, pendingPackRenames, pendingPackRemovals, packNotes, packMeta, phoneSeen } = s);
+  selectedGate = null;
 }
 
 // Loads a pack from the phone into the project and makes it the active pack. A pack of that name is replaced.
@@ -2591,7 +2948,7 @@ async function signPack() {
   if (packMeta.testing) { setStatus("A testing pack cannot be signed. Uncheck Testing first."); return; }
   if (!phonePid) { setStatus("Connect to the phone first: its PID is the author identity."); return; }
   let pack;
-  try { pack = buildPack(true); } catch (err) { setStatus("Cannot sign yet: " + err.message); return; }
+  try { await ensureSeals(); pack = buildPack(true); } catch (err) { setStatus("Cannot sign yet: " + err.message); return; }
   // the phone's public key goes into the signed bytes (author.key, author.fp); the private key never leaves the phone
   let key = "", fp = "", sig = "", note = "";
   pack.author = { name: phoneCallsign, pid: phonePid };
@@ -2698,7 +3055,18 @@ async function syncToPhone() {
       // an empty pack (e.g. the default one of a new project) is not sent: the phone would only record its name.
       // Deleted quests and removed packs reach the phone through their own calls above.
       if (!quests.length) continue;
+      // gates need a phone that knows them: an older phone would show what a gate hides
+      if (gates.length && !phoneFeatures.includes("gates")) {
+        throw new Error("the pack \"" + (name || "(untitled)") + "\" has entry gates, and this phone's PipDroid does not know them yet: update the phone app first");
+      }
+      await ensureSeals();
       const pack = buildPack();
+      // the author's own phone also keeps the readable copy of each sealed gate (for Get from phone); the phone never
+      // passes it on (docs/entry-gates.md, "Author copy")
+      (pack.gates || []).forEach((r) => {
+        const g = gates.find((x) => x.id === r.id);
+        if (r.sealed && g && gateReadable(g)) r.plain = gateContent(g);
+      });
       delete pack.notes;   // development notes stay in unpublished packs: never sent to the phone or gossiped
       pack.quests.forEach((q) => { delete q.researchNotes; });   // research notes stay with the author's files
       pack.name = collectionName();
