@@ -317,6 +317,12 @@
   #form { min-height: 0; }
   /* project name: big, with its label above it */
   .projBox { display: flex; flex-direction: column; justify-content: center; align-items: center; }
+  /* the file manager: New file above Load file, Unload (red) under Save file */
+  #topbar .fileStack { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 4px; }
+  #topbar .fileStack button { width: 100%; }
+  #topbar button.unloadBtn { background: #b71c1c; color: #fff; border: 1px solid #b71c1c; }
+  body.pipboy #topbar button.unloadBtn { background: #6b0000; color: #ff8080; border: 1px solid #ff4d4d; }
+  body.pipboy #topbar button.unloadBtn:hover { background: #ff4d4d; color: var(--ink); }
   .projLabel { font-size: 13px; letter-spacing: 1px; color: #555; text-transform: uppercase; }
   #projName { font-size: 24px; font-weight: 700; line-height: 1.15; cursor: pointer; background: #000; color: #fff;
     padding: 3px 12px; border-radius: 3px; }
@@ -428,9 +434,9 @@
       <div id="pbTitle" hidden>PIPQUEST // EDITOR<span class="pbVersion">v0.9.2</span></div>
       <div id="pbCounts" class="muted"></div>
     </div>
-    <div class="group"><button id="openProject">Load file</button></div>
+    <div class="group fileStack"><button id="newProject" type="button" title="Start a new, empty project (Undo brings back the open one)">New file</button><button id="openProject">Load file</button></div>
     <div class="projBox"><span class="projLabel">Project name</span><strong id="projName" title="Click to rename the project"></strong></div>
-    <div class="group saveDivider"><button id="saveProject">Save file</button></div>
+    <div class="group saveDivider fileStack"><button id="saveProject">Save file</button><button id="unloadProject" type="button" class="unloadBtn" title="Close the project: the editor is empty afterwards (Undo brings it back). Save file first to keep a copy.">Unload</button></div>
     <div class="group"><span class="muted">THEME</span>
       <select id="themeSel" title="Colour theme"><option value="green">Green</option><option value="amber">Amber</option><option value="blue">Blue</option><option value="mono">Mono</option></select></div>
     <input type="file" id="projectFile" accept="application/json,.piq,.json" hidden>
@@ -2840,6 +2846,25 @@ function updateSyncInfo() {
   if (w.missingOnPhone) btn.title += " Journeys are missing on the phone.";
   $("projName").textContent = projectName || "untitled";
 }
+// New file and Unload: the open project is replaced by an empty one (New file asks for its name). Undo (under the
+// pack list) brings the previous project back; nothing on the phone changes until SYNC.
+function startEmptyProject(name) {
+  undoSnapshot = projectState();
+  $("phoneUndo").hidden = false;
+  applyProjectData({ project: 1, title: name, name: "", quests: [] });
+  refreshAll();
+}
+$("newProject").onclick = async () => {
+  const name = await askText("Name of the new project?", "");
+  if (name === null) return;
+  startEmptyProject(name.trim());
+  setStatus("New project" + (name.trim() ? " \"" + name.trim() + "\"" : "") + " started. Undo brings back the one that was open.");
+};
+$("unloadProject").onclick = () => {
+  if (!confirm("Unload \"" + (projectName || "untitled") + "\"? The editor will be empty. Save file first if you want a copy; Undo brings it back for now.")) return;
+  startEmptyProject("");
+  setStatus("Project unloaded. Undo brings it back. Load file opens a saved project.");
+};
 $("projName").onclick = async () => {
   const to = await askText("Name of this project?", projectName);
   if (to === null) return;
