@@ -1039,9 +1039,14 @@ function journeysMissing() {
 
 // A quest counts as the author's when its author is the phone's callsign, or when it has no author yet.
 // The callsign new content is signed with: the phone's, else the one saved from the last connection.
-function authorIdNow() { return phonePid || (JSON.parse(localStorage.getItem("pdPlayer") || "null")?.pid || ""); }
-function authorNow() { return phoneCallsign || (JSON.parse(localStorage.getItem("pdPlayer") || "null")?.name || ""); }
-function isMineQuest(q) { const a = String(q.author || "").trim(); return !a || a === phoneCallsign; }
+// Test identity: for this session only, the editor can act as another author (for example the test packs of another
+// app), to load and edit their packs from the phone. Never saved; "Back to me" in the AUTHOR box ends it.
+let actAs = null;   // { name, pid } or null
+const meName = () => (actAs ? actAs.name : phoneCallsign);
+const mePid = () => (actAs ? actAs.pid : phonePid);
+function authorIdNow() { return actAs ? actAs.pid : phonePid || (JSON.parse(localStorage.getItem("pdPlayer") || "null")?.pid || ""); }
+function authorNow() { return actAs ? actAs.name : phoneCallsign || (JSON.parse(localStorage.getItem("pdPlayer") || "null")?.name || ""); }
+function isMineQuest(q) { const a = String(q.author || "").trim(); return !a || a === meName(); }
 
 // The journeys the author's storyline quests should have (not the first checkpoint), and the ones the phone lacks.
 function journeyWarnings() {
@@ -2680,6 +2685,13 @@ async function fetchCallsign() {
 }
 // The player in the top right corner: callsign, and the player ID below it (the last one seen, kept when offline).
 function renderPlayer() {
+  if (actAs) {   // a test identity for this session
+    $("playerInfo").innerHTML = '<div class="plabel" style="color:var(--warn,#b26a00)">AUTHOR (TEST IDENTITY)</div>' +
+      '<div class="pname" style="color:var(--warn,#b26a00)">' + esc(actAs.name || "(no callsign)") + '</div>' +
+      '<div class="pid">' + esc(actAs.pid || "no player ID") + '</div><button id="actAsEnd" type="button">Back to me</button>';
+    $("actAsEnd").onclick = () => { actAs = null; renderPlayer(); refreshAll(); setStatus("Back to your own identity" + (phoneCallsign ? " (" + phoneCallsign + ")" : "") + "."); };
+    return;
+  }
   const p = JSON.parse(localStorage.getItem("pdPlayer") || "null");
   $("playerInfo").innerHTML = '<div class="plabel">AUTHOR</div>' + (p && p.name
     ? '<div class="pname">' + esc(p.name) + '</div><div class="pid">' + esc(p.pid) + "</div>"
@@ -2939,6 +2951,15 @@ async function loadCollection(name, ask = true) {
     if (!phonePid && !phoneCallsign) { setStatus("The phone has not said who you are yet: reconnect, then try again."); renderPackList(); return false; }
     const foreign = foreignQuests(pack);
     if (foreign.length) {
+      // one other author: offer to act as that author for this session (a test identity), then load
+      const who = [...new Set((pack.quests || []).map((q) => (q.authorId || "") + "|" + String(q.author || "").trim()))];
+      if (who.length === 1 && confirm("\"" + (name || "(untitled)") + "\" is by \"" + (who[0].split("|")[1] || "unknown") + "\", not by you. " +
+          "Switch the editor to that author for this session to load and edit it? (The AUTHOR box shows it; Back to me ends it.)")) {
+        const [pid, author] = who[0].split("|");
+        actAs = { name: author, pid };
+        renderPlayer();
+        return loadCollection(name, false);
+      }
       setStatus("\"" + (name || "(untitled)") + "\" is not your pack (" + foreign.length + " quest(s) by other authors): only your own packs can be loaded into the editor.");
       renderPackList();
       return false;
@@ -2980,7 +3001,7 @@ function phonePrintOf(pack, name) { const l = packFromPackObject(pack, name); re
 function notePhoneSeen(name, phonePrint) { phoneSeen[name] = { phone: phonePrint, editor: editorPrint(name) }; }
 // Quests of a phone pack that are not this player's (by player ID; quests from before player IDs: by callsign).
 function foreignQuests(pack) {
-  return (pack.quests || []).filter((q) => !(q.authorId ? q.authorId === phonePid : (!!phoneCallsign && String(q.author || "").trim() === phoneCallsign)));
+  return (pack.quests || []).filter((q) => !(q.authorId ? q.authorId === mePid() : (!!meName() && String(q.author || "").trim() === meName())));
 }
 // On connect: which of the project's packs changed on the phone since this editor last synced or loaded them.
 async function checkPhoneVersions() {
