@@ -1718,6 +1718,7 @@ function renderForm() {
       <label for="f_code">Secret code</label>
       <input id="f_code" type="text" value="${esc(q.code)}" placeholder="${q.secretHash ? "hash set (type to change)" : "type the code"}" autocomplete="off">
       <div class="muted">Hashed in this browser. Only the hash goes into the pack. ${q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : ""}</div>
+      <div class="plaqueRow"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>
       </div>
 
       ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
@@ -1782,7 +1783,13 @@ function bindForm() {
   $("f_savequest").onclick = () => { const q = quests[selected]; if (q) q.savedAt = questSnapshot(q); saveLocally("This quest"); };
   // The hash is bound to the ID: without the code we can't recompute it, so changing the ID clears it.
   $("f_newid").onclick = () => { q().id = newId(); $("f_id").textContent = q().id; if (!q().code) q().secretHash = ""; rehash(); };
-  $("f_code").oninput = (e) => { q().code = e.target.value; rehash(); };
+  $("f_code").oninput = (e) => { q().code = e.target.value; rehash(); refreshPlaque(); };
+  refreshPlaque();
+  if ($("f_plaque")) $("f_plaque").onclick = () => {
+    const p = quests[selected], name = "plaque-" + p.id + ".svg";
+    saveFile(name, plaqueSvg(p), "image/svg+xml");
+    setStatus("Plaque saved as " + name + ". Open it in the laser software at " + PLAQUE_W + " x " + PLAQUE_H + " mm.");
+  };
   const gateIn = () => {
     q().gate = { geo: $("f_gate_geo").checked, code: $("f_gate_code").checked };
     $("f_codeBox").style.display = q().gate.code ? "" : "none";
@@ -1808,6 +1815,43 @@ async function rehash() {
   const q = quests[selected];
   if (q.code) q.secretHash = await secretHashOf(q.id, q.code);
   refreshProblems();
+}
+
+// ---- clue plaque: an SVG to engrave (laser, Snapmaker), with the quest's code and a PIPQuest line ----
+// Number codes only for now. The plain code is in memory only, so a quest loaded from a file needs its code typed again.
+// Sizes are in mm: the SVG opens at real size in the laser software. Text is plain <text>: convert it to outlines
+// (paths) in the laser software before engraving, since the machine has no font.
+const PLAQUE_W = 22.08, PLAQUE_H = 52.07;   // the dog-tag outline (Snapmaker-Hacking), round end down like a shield marker
+const PLAQUE_CODE_RE = /^\d{1,12}$/;
+const PLAQUE_PROMO = "PIPQuest";   // the promotion line (short: the plaque is narrow); change the wording here
+function plaqueWhy(q) {
+  if (!q) return "";
+  if (!q.code) return "Type the secret code to make a plaque";
+  if (!PLAQUE_CODE_RE.test(q.code.trim())) return "Plaques take number codes only, up to 12 digits, for now";
+  return "";
+}
+function refreshPlaque() {
+  const b = $("f_plaque"), why = plaqueWhy(quests[selected]);
+  if (!b) return;
+  b.disabled = !!why;
+  $("f_plaqueWhy").textContent = why;
+}
+function plaqueSvg(q) {
+  const code = q.code.trim();
+  const W = PLAQUE_W, H = PLAQUE_H;
+  const R = W / 2;                 // the round end is a half circle of this radius
+  const sq = H - R;                // where the square part ends and the round end starts
+  const cx = W / 2;
+  // the code is the big line: as large as the width allows (about 0.6 em per character), at most 9 mm
+  const codeSize = Math.min(9, (W - 3) / (0.6 * code.length));
+  const codeY = 17.5 + codeSize * 0.35;   // roughly centred in the square part
+  const f = (n) => n.toFixed(2);
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + f(W) + 'mm" height="' + f(H) + 'mm" viewBox="0 0 ' + f(W) + ' ' + f(H) + '">\n' +
+    '  <path d="M 0 0 L ' + f(W) + ' 0 L ' + f(W) + ' ' + f(sq) + ' A ' + f(R) + ' ' + f(R) + ' 0 0 1 0 ' + f(sq) + ' Z" fill="none" stroke="#000" stroke-width="0.1"/>\n' +
+    '  <text x="' + f(cx) + '" y="' + f(codeY) + '" text-anchor="middle" font-family="Courier New, Courier, monospace" font-weight="bold" font-size="' + f(codeSize) + '" fill="#000">' + esc(code) + '</text>\n' +
+    '  <text x="' + f(cx) + '" y="' + f(sq - 3) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="2.6" fill="#000">' + esc(PLAQUE_PROMO) + '</text>\n' +
+    '</svg>\n';
 }
 
 // Shows the editor (the form, if hidden) and puts the cursor in the title of the selected quest.
@@ -2058,10 +2102,10 @@ function buildPack(focusBad = true, snapshot = false) {
 
 // Saves a JSON export. The iPad app supplies pdApp.saveFile (Share sheet); browsers and the laptop app download it
 // (the laptop app turns the download into a native save dialog).
-function saveFile(name, text) {
+function saveFile(name, text, type = "application/json") {
   if (window.pdApp && window.pdApp.saveFile) { window.pdApp.saveFile(name, text).catch(() => setStatus("Export cancelled.")); return; }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -2794,7 +2838,12 @@ $("appAddr").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); a
 
 // ---- pack on the phone: Load, Save, Rename, Delete (Rename and Delete act on the phone straight away) ----
 let undoSnapshot = null;
-function collectionName() { return packName || "Editor quests"; }
+// The default pack name is "<author>'s Pack" (the callsign); without a callsign, just "Pack".
+function defaultPackName() {
+  const who = (authorNow() || packMeta.authorName || "").trim();
+  return who ? who + "'s Pack" : "Pack";
+}
+function collectionName() { return packName || defaultPackName(); }
 
 // Editing is local: the editor keeps everything in this browser. The phone gets changes only at SYNC.
 // Deleted quests and storylines are remembered here and removed from the phone at the next SYNC.
