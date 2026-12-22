@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="54.07mm" height="24.08mm" viewBox="-1 -1 54.07 24.08">
+  <!-- Tag outline from "dog-tag holder snapmaker.stl" (pocket floor at y = 3.67 mm). Rounded end left, square end right. -->
+  <path id="tag" fill="none" stroke="#000" stroke-width="0.1"
+        d="M 11.030 0.000 L 52.070 0.000 L 52.070 22.080 L 11.030 22.080 A 11.040 11.040 0 0 1 11.030 0.000 Z"/>
+</svg>
