@@ -28,18 +28,15 @@ Released so far: entry gates and sealed (geolocked) quests, gate windows, bonus 
   - With the map hidden, the map selector shows where the pack content view selector belongs. Show the pack content
     view selector there instead: the map selector only makes sense with the map.
   - If the map is hidden, the editor (the quest / gate form) should be open, so the screen isn't empty.
-- [ ] **F1 — pack faction:**
-  - A pack's `faction` (pack-level key, `docs/pack-factions-and-signing.md`), picked from the factions the author is a
-    member of.
-  - The phone knows the memberships (PipDroid G1); the editor reads them over the connection.
-- [ ] **F2 — faction-only:**
-  - A faction-only flag on a pack, a storyline and a quest. The effective value is written into each quest entry (the
-    rule in `docs/pack-factions-and-signing.md`).
-  - The list and the map mark faction-only content.
-  - Matches PipDroid G3: hidden for other players, still propagated.
-- [ ] **F3 — docs:** bring `docs/pack-factions-and-signing.md` up to date.
-  - Factions are joined by invite code; a player has several memberships and one main faction.
-  - The signing key lives on the phone. The doc still says the editor generates it.
+- [ ] **F1/F2 — faction-exclusive quests** (changed 2026-12-23, to match PipDroid's spec):
+  - A quest's `faction` key, `FAC-` + 8 uppercase hex characters, per quest (no pack-level faction).
+  - Done: kept on import and export, validated, covered by the pack signature.
+  - To do: a form field (typed ID, or picked from IDs kept in the project; the phone gives no memberships), a mark in the
+    list and on the map, sent only to phones whose `/api/me` `features` lists `factions`.
+- [x] **F3 — docs:** `docs/pack-factions-and-signing.md` matches the phone's spec (2026-12-23).
+- [x] **SIG — signature checks:** a signature is checked when a pack loads (VERIFIED / MODIFIED / UNSIGNED / DEV /
+  UNCHECKED), the author is matched on PID and key fingerprint, and legacy packs can be upgraded (**Upgrade pack**).
+  Not tested against a real phone yet.
 - [ ] **CP-XP — companions in the XP estimate:**
   - The route panel's XP estimate can show a party: the regular reward + 66% for every other party member who
     completes the quest (PipDroid CP4).

@@ -4,41 +4,27 @@ This extends the quest pack format described in the phone app's `docs/quest-pack
 optional. Readers that do not know these keys ignore them, as they already ignore other unknown keys. Pack version
 stays `1`.
 
-Status: **draft**. Nothing here is implemented yet.
+Status (2026-12-23): signing, verification on load and the legacy upgrade are built in the editor. The faction field
+has no form control yet: it is kept and validated only.
 
-## 1. Faction-only content
+## 1. Faction-exclusive quests
 
-A **faction** is a group a character belongs to (see the phone app's `docs/game-model.md`). Content can be marked
-**faction only**: it is shared with every player, but only players of the same faction see it.
+A quest can be **faction exclusive**: it is shared with every player, but only members of that faction see it. The
+phone app's addendum (`docs/pack-factions-and-signing.md` in the PipDroid repo, F3) is canonical for this section.
 
-### Keys
+| Where       | Key       | Type   | Rules |
+|-------------|-----------|--------|-------|
+| quest entry | `faction` | string | `FAC-` + 8 uppercase hex characters, e.g. `FAC-12AB34CD`. Absent = for everyone. |
 
-| Where                 | Key          | Type    | Meaning |
-|-----------------------|--------------|---------|---------|
-| pack (top level)      | `faction`    | string  | Faction ID of the author. Present when any content is faction only. |
-| pack                  | `factionOnly`| boolean | Every storyline and quest in the pack is faction only. |
-| storyline entry       | `factionOnly`| boolean | Every quest in the storyline is faction only. |
-| quest entry           | `factionOnly`| boolean | This quest is faction only. |
-
-- **Faction ID**: 1 to 32 characters, lower-case letters, digits and `-`. Matched exactly, case-sensitively.
-- **Effective flag**: a quest is faction only if it, its storyline, or its pack has `factionOnly: true`. Authors
-  should write the effective value into each quest entry on export, so a reader never needs to resolve inheritance.
-  Readers must still treat a quest as faction only if any level says so.
-- **Required faction**: an author may set `factionOnly` only after their faction is known. An exported pack with
-  faction-only content must have `faction` set.
-
-### Visibility rules (for readers)
-
-- A faction-only quest is shown only if the player's faction equals the pack's `faction`.
-- A player with no faction sees no faction-only quests.
-- Faction-only quests are still **propagated** to all players. Hiding is a display rule, not a transport rule.
-- Shown quests are grouped as **Faction Quests** in the Quests note.
-
-### Honour system
-
-Faction membership is a claim the player makes on their own phone. Nothing in this format proves it. Faction
-visibility is a convenience for players, not access control. Access control would need signed membership
-credentials, which are out of scope for version 1.
+- There is no pack-level `faction` or `factionOnly` key (an earlier draft had them; they are gone).
+- An invalid value is never fixed up: the editor refuses to export it (a typo must not make a faction quest public), and
+  the phone rejects the whole entry.
+- The editor keeps every key of an entry it does not know (`faction`, `authorKey`, `authorFp`, `questSig`, ...) and
+  writes it back as it came.
+- Send `faction` only to phones whose `/api/me` `features` lists `factions`.
+- Memberships live on the phone. The editor cannot read them and never handles invite codes or faction keys.
+- Faction visibility is a social filter, not access control: the quest bytes are not encrypted. The pack's author
+  signature covers the `faction` values.
 
 ## 2. Author identity and signature
 
@@ -93,8 +79,9 @@ of the signed bytes.
 
 The signed bytes are the **canonical form** of the pack with the `sig` key removed:
 
-1. Remove the top-level `sig` key. Keep everything else, including `author` and all `factionOnly` and `faction`
-   keys. A re-publisher cannot strip faction flags without breaking the signature.
+1. Remove the top-level `sig` key and nothing else. `author`, `published`, `testing` and every `faction` key stay in.
+   A re-publisher cannot strip faction keys, and cannot flip `published`, without breaking the signature. Publishing or
+   unpublishing therefore signs the pack again.
 2. Serialize as JSON with:
    - object keys sorted by code point, recursively,
    - no whitespace,
@@ -112,15 +99,17 @@ do not matter.
 |------------|-----------|
 | `VERIFIED` | `author` present, `fp` matches `key`, and `sig` verifies over the canonical form. |
 | `MODIFIED` | `author` and `sig` present, but the check fails. The pack was changed after signing, or the signature is wrong. |
-| `UNSIGNED` | `author` or `sig` missing. |
+| `UNSIGNED` | `author` or `sig` missing, or `author.key` / `author.fp` missing. A `dev:` signature counts as unsigned on the phone. |
+| `DEV`      | Editor only: a `dev:` signature (made without the phone). Locked, never publishable; **Upgrade pack** replaces it. |
+| `UNCHECKED`| Editor only: this browser has no `crypto.subtle`, so the check cannot run. Never shown as verified. |
 
 `MODIFIED` packs should still be importable, but shown with a warning. An unsigned pack is not an error.
 
 ### Editing rules (editor)
 
-- The editor may edit a pack only when its `author` matches the connected phone (`pid` and `fp`).
-- A pack from another author opens **read-only**. The author can **fork** it: a copy under the local key, with
-  `sig` removed and re-signed on export.
+- The editor may edit a pack only when its `author` matches the connected phone (`pid`; also `fp` when both are known).
+- A pack is edited by its own author only (single-author tool; no forking or shared editing). The test identity
+  ("act as that author") is for testing.
 - Any edit invalidates the existing signature. The next export re-signs the pack, but only with a local key that
   matches the author.
 
@@ -138,7 +127,6 @@ do not matter.
 {
   "pack": 1,
   "name": "Night watch",
-  "faction": "salt-line",
   "author": {
     "name": "Rutger",
     "pid": "A1B2C3",
@@ -147,7 +135,7 @@ do not matter.
   },
   "sig": "base64 of 64 bytes",
   "quests": [
-    { "id": "PIP-1A2B3C4D", "title": "Lamp post", "factionOnly": true, "...": "..." }
+    { "id": "PIP-1A2B3C4D", "title": "Lamp post", "faction": "FAC-12AB34CD", "...": "..." }
   ]
 }
 ```
@@ -157,7 +145,12 @@ do not matter.
 - Canonical number formatting must match between the JavaScript editor and the Java phone app. Java's
   `Double.toString` differs from ECMAScript; the phone verifier needs its own ECMAScript-compatible formatter, or
   coordinates should be written with a fixed number of decimals. To be decided before the phone side is built.
-- A fork has no link to the original author. Adding an optional `forkOf` (the original `fp`) would keep provenance.
-  Not included yet.
-- A "secret" faction (hidden from other players) conflicts with the idea that faction-only content is propagated to
-  everyone. Not in version 1.
+- Per-quest signatures (`authorKey`, `authorFp`, `questSig`, PipDroid `docs/device-quests.md`): the phone seals pack
+  quests it holds for its own author. Open: whether an edited quest is re-sealed on import.
+
+## 5. Legacy packs
+
+A pack is **legacy** when it has a `dev:` signature, a signature without `author.key` / `author.fp`, or quests without
+an `authorId` (older exports and phone backups). Every such file still opens. **Upgrade pack** (editor, phone
+connected, own packs only) first saves the pack as `<name>.pre-upgrade-<date>.paq`, then fills in the missing author
+IDs and signs it with the phone's key. Nothing is rewritten in place.
