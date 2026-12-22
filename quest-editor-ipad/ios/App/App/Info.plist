@@ -30,7 +30,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Shows your position on the quest map while you have the location button on. Only while the editor is open.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>PipQuest Editor connects to your phone's sync service on the local network to send and fetch quest packs.</string>
+	<string>PipQuest Editor connects to your PipDroid or QuestBoy sync service on the local network to send and fetch quest packs.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
