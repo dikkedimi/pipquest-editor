@@ -177,6 +177,9 @@
   #journeyWarn { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2000; margin: 0; max-width: 60vw;
     text-align: center; background: #fff3cd; color: #5c3b00; border: 1px solid #c62828; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
   #journeyWarn[hidden] { display: none; }
+  /* a storyline with a walk that has no valid journey yet: its entry in the storyline dropdown */
+  option.noJourney { color: #b9770e; }
+  body.pipboy option.noJourney { color: #ffb000; }
   /* a signed pack is locked: its content cannot change until the author unlocks it */
   body.packLocked #form, body.packLocked #formBar, body.packLocked #list, body.packLocked #storyPanel,
   body.packLocked #packNew, body.packLocked #phoneRename, body.packLocked #phoneRemove, body.packLocked #new,
@@ -965,9 +968,14 @@ function storylineOptions(current) {
   let html = '<option value="">Storyline (optional)</option>';
   [...ids].sort().forEach((id) => {
     const label = isStoryId(id) ? (storyNames[id] || id) + " (" + id + ")" : id + " (legacy)";
-    html += '<option value="' + esc(id) + '"' + (id === current ? " selected" : "") + ">" + esc(label) + "</option>";
+    const open = storyWalksOpen(id) ? " noJourney" : "";   // a walk with no valid journey: shown in the warning colour
+    html += '<option value="' + esc(id) + '"' + (id === current ? " selected" : "") + ' class="' + open.trim() + '">' + (open ? "● " : "") + esc(label) + "</option>";
   });
   return html;
+}
+// The walks into a storyline's checkpoints (not the first) that have no valid journey: missing, or outdated (a checkpoint moved).
+function storyWalksOpen(id) {
+  return quests.some((q) => q.chainId === id && journeyPrev(q) && !journeyFor(q));
 }
 
 // Validation mirrors QuestJson.fromJson; returns a list of problems (empty = exportable).
