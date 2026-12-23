@@ -4309,7 +4309,7 @@ function renderAuthorReg() {
   const dev = devAuthors(), active = (() => { try { return phoneFp; } catch (e) { return ""; } })();   // phoneFp is not set up yet on the first render
   if (!list.length && !dev) { box.innerHTML = ""; return; }
   const help = '<div class="muted" style="font-size:11px;margin:2px 0">An author is the signing key, shown as its fingerprint. A new phone that got the identity by a move (backup or transfer) keeps the same fingerprint, so it is still you: nothing to do. A different fingerprint is a different author, even with the same callsign.</div>';
-  box.innerHTML = '<div class="muted" style="margin-top:4px">AUTHORS ON THIS EDITOR' + (dev ? " (DEVELOPER)" : "") + "</div>" + help + list.map((e) =>
+  box.innerHTML = '<div class="muted" style="margin-top:4px">AUTHORS ON THIS EDITOR' + (dev ? " (DEVELOPER)" : "") + "</div>" + help + (list.length ? "" : '<div class="muted" style="font-size:12px">No author yet. An author appears here once a phone with a signing key is connected.</div>') + list.map((e) =>
     '<div class="muted" style="font-size:12px">' + (e.fp === active ? "&#9679; " : "") + esc(e.label || e.name || "(no name)") + " " + esc(e.fp.slice(0, 8)) +
     (e.role === "test" ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "") + " " + esc(e.lastPhone || "") + (e.lastSeen ? ' <span title="last seen">' + esc(String(e.lastSeen).slice(0, 10)) + "</span>" : "") +
     (dev ? ' <button type="button" data-ar="role" data-fp="' + esc(e.fp) + '">' + (e.role === "test" ? "main" : "test") + '</button><button type="button" data-ar="label" data-fp="' + esc(e.fp) + '">label</button>' : "") +
