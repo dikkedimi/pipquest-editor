@@ -418,7 +418,7 @@
 </style>
 </head>
 <body>
-<div id="player"><div id="playerInfo"></div><button id="selftest" type="button">Hash self-test</button></div>
+<div id="player"><div id="playerInfo"></div><div id="authorReg"></div><button id="selftest" type="button">Hash self-test</button></div>
 <div id="gate" hidden>
   <div class="gateBox">
     <div class="gateTitle">PIPQUEST // EDITOR<span class="pbVersion">v0.9.2</span></div>
@@ -486,6 +486,7 @@
       <label class="check" title="Test content: cannot be signed or published. Unlock the pack to change it."><input type="checkbox" id="packTesting"> Testing</label>
       <label class="check" title="Sign with the phone's key (locks the pack). Uncheck to unlock (author only)."><input type="checkbox" id="packSigned"> Sign</label>
       <label class="check" title="Publish: the phone may pass this pack on. Needs a signature; not for testing packs."><input type="checkbox" id="packPublished"> Publish</label>
+      <button id="packCopyAsMe" type="button" hidden title="This pack belongs to another author. Save an unsigned copy under your identity (the original stays as it is).">Save a copy as me</button>
       <button id="packUpgrade" type="button" hidden title="A legacy pack: sign it under your phone's key. The file as it is now is saved first.">Upgrade pack</button>
       <button id="phoneRemove" type="button" class="dangerSmall">Delete</button>
     </div>
@@ -1152,7 +1153,9 @@ function projectData() {
 }
 function autosave() {
   stampEdits();
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(projectData())); } catch (e) { /* storage full or disabled */ }
+  // the browser's own autosave also keeps the secret codes and plaque texts (this browser only; .piq files and packs never have them)
+  const codes = Object.fromEntries(quests.filter((q) => q.code).map((q) => [q.id, q.code]));
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ ...projectData(), codes, plaqueTexts })); } catch (e) { /* storage full or disabled */ }
   updateSyncInfo();
 }
 // Restores a saved project (autosave or a project file): every pack in it. The active pack (d.name) becomes the one
@@ -1163,7 +1166,9 @@ function applyProjectData(d) {
     Object.entries(d.elevations).forEach(([k, v]) => { if (!elevCache.has(k) && typeof v === "number") elevCache.set(k, v); });
     saveElevCache();
   }
-  const all = d.quests.map((q) => ({ ...blankQuest(), pack: d.name || "", ...q, code: "" }));
+  const savedCodes = d.codes && typeof d.codes === "object" ? d.codes : {};   // only the browser's autosave has them
+  if (d.plaqueTexts && typeof d.plaqueTexts === "object") Object.assign(plaqueTexts, d.plaqueTexts);
+  const all = d.quests.map((q) => ({ ...blankQuest(), pack: d.name || "", ...q, code: typeof savedCodes[q.id] === "string" ? savedCodes[q.id] : "" }));
   const active = d.name || (all[0] ? all[0].pack : "") || "";
   const groups = {};
   all.forEach((q) => { (groups[q.pack] = groups[q.pack] || []).push(q); });
@@ -1830,7 +1835,14 @@ function renderForm() {
       <label for="f_code">Secret code</label>
       <input id="f_code" type="text" value="${esc(q.code)}" placeholder="${q.secretHash ? "hash set (type to change)" : "type the code"}" autocomplete="off">
       <div class="muted">Hashed in this browser. Only the hash goes into the pack. ${q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : ""}</div>
-      <div class="plaqueRow"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>
+      <label for="f_plaqueText" style="margin-top:6px">Plaque text (the code; more lines are possible)</label>
+      <textarea id="f_plaqueText" rows="2" placeholder="numbers, one line or more" autocomplete="off">${esc(plaqueTexts[q.id] !== undefined ? plaqueTexts[q.id] : q.code)}</textarea>
+      <div class="plaqueRow" style="margin-top:4px"><label>QR <select id="f_plaqueQr"><option value="squares"${plaqueCfg.qr === "squares" ? " selected" : ""}>squares</option><option value="dots"${plaqueCfg.qr === "dots" ? " selected" : ""}>dots (easier to engrave)</option></select></label>
+        <button id="f_plaqueLayer" type="button">Add my layer (SVG, PNG or JPG)</button><button id="f_plaqueLayerOff" type="button" hidden>Remove layer</button>
+        <label id="f_plaqueScaleBox" hidden>Layer size <input id="f_plaqueScale" type="range" min="10" max="400" step="5" value="${Math.round((Number(plaqueCfg.ls) || 1) * 100)}" style="width:140px;vertical-align:middle"> <span id="f_plaqueScaleVal">${Math.round((Number(plaqueCfg.ls) || 1) * 100)}%</span></label><input id="f_plaqueFile" type="file" accept=".svg,image/svg+xml,.png,.jpg,.jpeg,image/png,image/jpeg" hidden></div>
+      <div id="f_plaquePreview" style="margin-top:4px"></div>
+      <div class="muted">Drag the QR code in the preview to where it suits your design. It is always on top and on every plaque. Your own SVG layer goes under it.</div>
+      <div class="plaqueRow" style="margin-top:4px"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>
       </div>
 
       ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
@@ -1896,12 +1908,47 @@ function bindForm() {
   $("f_savequest").onclick = () => { const q = quests[selected]; if (q) q.savedAt = questSnapshot(q); saveLocally("This quest"); };
   // The hash is bound to the ID: without the code we can't recompute it, so changing the ID clears it.
   $("f_newid").onclick = () => { q().id = newId(); $("f_id").textContent = q().id; if (!q().code) q().secretHash = ""; rehash(); };
-  $("f_code").oninput = (e) => { q().code = e.target.value; rehash(); refreshPlaque(); };
+  $("f_code").oninput = (e) => {
+    const quest = q();
+    quest.code = e.target.value; rehash();
+    // every change of the code sets the plaque text to the code again; extra lines typed in the plaque text box apply until the next change of the code
+    delete plaqueTexts[quest.id];
+    if ($("f_plaqueText")) $("f_plaqueText").value = e.target.value;
+    refreshPlaque();
+  };
+  $("f_plaqueText").oninput = (e) => { plaqueTexts[q().id] = e.target.value; refreshPlaque(); };
+  $("f_plaqueQr").onchange = (e) => { plaqueCfg.qr = e.target.value; savePlaqueCfg(); refreshPlaque(); };
+  $("f_plaqueLayer").onclick = () => $("f_plaqueFile").click();
+  $("f_plaqueFile").onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = "";
+    if (!file) return;
+    const isSvg = /svg/i.test(file.type) || /\.svg$/i.test(file.name);
+    const isJpg = file.type === "image/jpeg" || /\.jpe?g$/i.test(file.name);
+    const isPng = file.type === "image/png" || /\.png$/i.test(file.name);
+    let text;
+    try {
+      if (isSvg) {
+        text = await file.text();
+        const root = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+        if (root.localName !== "svg" || root.getElementsByTagName("parsererror").length) throw new Error("that file is not an SVG");
+      } else if (isJpg || isPng) {
+        text = await pictureLayerSvg(file, isJpg);
+      } else { setStatus("That file is not an SVG, PNG or JPG."); return; }
+    } catch (err) { setStatus("No layer added: " + err.message + "."); return; }
+    plaqueCfg.layer = text; savePlaqueCfg(); refreshPlaque();
+    setStatus(isSvg
+      ? "Layer added under the QR code. It is scaled to the tag: draw it at the tag's size (22.08 x 52.07 mm)."
+      : "Picture added under the QR code. Drag it on the preview and use Layer size to place it on the tag.");
+  };
+  $("f_plaqueLayerOff").onclick = () => { plaqueCfg.layer = ""; plaqueCfg.ls = 1; plaqueCfg.lx = 0; plaqueCfg.ly = 0; $("f_plaqueScale").value = 100; $("f_plaqueScaleVal").textContent = "100%"; savePlaqueCfg(); refreshPlaque(); };
+  $("f_plaqueScale").oninput = (e) => { plaqueCfg.ls = e.target.value / 100; $("f_plaqueScaleVal").textContent = e.target.value + "%"; savePlaqueCfg(); refreshPlaque(); };
   refreshPlaque();
   if ($("f_plaque")) $("f_plaque").onclick = () => {
     const p = quests[selected], name = "plaque-" + p.id + ".svg";
-    saveFile(name, plaqueSvg(p), "image/svg+xml");
-    setStatus("Plaque saved as " + name + ". Open it in the laser software at " + PLAQUE_W + " x " + PLAQUE_H + " mm.");
+    let made;
+    try { made = plaqueSvg(plaqueLines(p)); } catch (err) { setStatus("No plaque made: " + err.message); return; }
+    saveFile(name, made.svg, "image/svg+xml");
+    setStatus("Plaque saved as " + name + ". Open it in the laser software at " + made.w + " x " + made.h + " mm.");
   };
   const gateIn = () => {
     q().gate = { geo: $("f_gate_geo").checked, code: $("f_gate_code").checked };
@@ -1934,37 +1981,1366 @@ async function rehash() {
 // Number codes only for now. The plain code is in memory only, so a quest loaded from a file needs its code typed again.
 // Sizes are in mm: the SVG opens at real size in the laser software. Text is plain <text>: convert it to outlines
 // (paths) in the laser software before engraving, since the machine has no font.
-const PLAQUE_W = 22.08, PLAQUE_H = 52.07;   // the dog-tag outline (Snapmaker-Hacking), round end down like a shield marker
-const PLAQUE_CODE_RE = /^\d{1,12}$/;
-const PLAQUE_PROMO = "PIPQuest";   // the promotion line (short: the plaque is narrow); change the wording here
+// The default plaque template: the same as assets/plaque/example.svg (keep them identical).
+const PLAQUE_EXAMPLE_SVG = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="22.18mm"
+   height="52.17mm"
+   viewBox="-0.05 -0.05 22.18 52.17"
+   version="1.1"
+   id="svg159"
+   sodipodi:docname="example.svg"
+   inkscape:version="1.3 (0e150ed, 2023-07-21)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs159" />
+  <sodipodi:namedview
+     id="namedview159"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     inkscape:zoom="2.0159278"
+     inkscape:cx="57.045694"
+     inkscape:cy="47.868778"
+     inkscape:window-width="1392"
+     inkscape:window-height="1014"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="svg159" />
+  <!-- PIPQuest plaque template, in mm. The tag outline is 22.08 x 52.07 mm; the view is 0.05 mm larger all round so the
+       outline line is not cut off at the edge. The editor fills in the quest's code and keeps everything else as drawn.
+       Free to change: shapes, texts, drawings. Required: the QR code (a group with id="qr": move and scale it where you
+       like) and one <text> holding the code placeholder. The placeholder's position, size and anchor set the code's
+       place; a long code shrinks to fit the width. A number code is written as outlines, so the laser software needs no font. -->
+  <path
+     id="outline"
+     fill="none"
+     stroke="#000"
+     stroke-width="0.1"
+     d="M 0 11.04 A 11.04 11.04 0 0 1 22.08 11.04 L 22.08 52.07 L 0 52.07 Z" />
+  <!-- white disc behind the GPS target, as big as the outer ends of the crosshair lines (radius 6.671625 mm, 5% larger than 6.3525 mm); the lines are drawn on top -->
+  <circle
+     id="target-bg"
+     fill="#ffffff"
+     cx="11.04"
+     cy="11.04"
+     r="6.671625" />
+  <!-- white square behind the title: top = cap top - 0.6 mm, bottom = baseline + 0.6 mm; under the target lines -->
+  <rect
+     id="title-bg"
+     fill="#ffffff"
+     x="0.15"
+     y="16.855"
+     width="21.83"
+     height="3.258" />
+  <g
+     id="target"
+     fill="none"
+     stroke="#000"
+     stroke-width="0.15">
+    <circle
+       cx="11.04"
+       cy="11.04"
+       r="5"
+       id="circle1" />
+    <line
+       x1="11.04"
+       y1="4.7272964"
+       x2="11.04"
+       y2="7.3525925"
+       id="line1"
+       style="stroke-width:0.15" />
+    <circle
+       cx="11.04"
+       cy="11.04"
+       r="1.25"
+       stroke-width="0.1"
+       id="circle3" />
+    <!-- the hole for a nail or screw: keep it centred on the target -->
+    <line
+       x1="11.04"
+       y1="14.704947"
+       x2="11.04"
+       y2="17.330246"
+       id="line159"
+       style="stroke-width:0.15" />
+    <g
+       id="g161"
+       transform="rotate(90,11.04,11.028771)">
+      <line
+         x1="11.04"
+         y1="4.7272964"
+         x2="11.04"
+         y2="7.3525925"
+         id="line160"
+         style="stroke-width:0.15" />
+      <line
+         x1="11.04"
+         y1="14.704947"
+         x2="11.04"
+         y2="17.330246"
+         id="line161"
+         style="stroke-width:0.15" />
+    </g>
+  </g>
+  <!-- "PIPQUEST EXPLORER" in Oswald (SIL Open Font License), as outlines -->
+  <g
+     id="qr"
+     transform="matrix(0.06,0,0,0.06,6.54,24.327637)">
+    <defs
+       id="defs157">
+      <clipPath
+         id="clip-path-background-color-5">
+        <rect
+           x="0"
+           y="0"
+           width="150"
+           height="150"
+           id="rect3" />
+      </clipPath>
+      <clipPath
+         id="clip-path-dot-color-5">
+        <rect
+           x="57"
+           y="1"
+           width="7"
+           height="7"
+           id="rect4" />
+        <rect
+           x="64"
+           y="1"
+           width="7"
+           height="7"
+           id="rect5" />
+        <rect
+           x="57"
+           y="8"
+           width="7"
+           height="7"
+           id="rect6" />
+        <rect
+           x="71"
+           y="8"
+           width="7"
+           height="7"
+           id="rect7" />
+        <rect
+           x="78"
+           y="8"
+           width="7"
+           height="7"
+           id="rect8" />
+        <rect
+           x="85"
+           y="8"
+           width="7"
+           height="7"
+           id="rect9" />
+        <rect
+           x="57"
+           y="15"
+           width="7"
+           height="7"
+           id="rect10" />
+        <rect
+           x="71"
+           y="15"
+           width="7"
+           height="7"
+           id="rect11" />
+        <rect
+           x="78"
+           y="15"
+           width="7"
+           height="7"
+           id="rect12" />
+        <rect
+           x="85"
+           y="15"
+           width="7"
+           height="7"
+           id="rect13" />
+        <rect
+           x="57"
+           y="22"
+           width="7"
+           height="7"
+           id="rect14" />
+        <rect
+           x="64"
+           y="22"
+           width="7"
+           height="7"
+           id="rect15" />
+        <rect
+           x="78"
+           y="22"
+           width="7"
+           height="7"
+           id="rect16" />
+        <rect
+           x="71"
+           y="29"
+           width="7"
+           height="7"
+           id="rect17" />
+        <rect
+           x="78"
+           y="29"
+           width="7"
+           height="7"
+           id="rect18" />
+        <rect
+           x="57"
+           y="36"
+           width="7"
+           height="7"
+           id="rect19" />
+        <rect
+           x="64"
+           y="36"
+           width="7"
+           height="7"
+           id="rect20" />
+        <rect
+           x="71"
+           y="36"
+           width="7"
+           height="7"
+           id="rect21" />
+        <rect
+           x="78"
+           y="36"
+           width="7"
+           height="7"
+           id="rect22" />
+        <rect
+           x="57"
+           y="43"
+           width="7"
+           height="7"
+           id="rect23" />
+        <rect
+           x="71"
+           y="43"
+           width="7"
+           height="7"
+           id="rect24" />
+        <rect
+           x="85"
+           y="43"
+           width="7"
+           height="7"
+           id="rect25" />
+        <rect
+           x="71"
+           y="50"
+           width="7"
+           height="7"
+           id="rect26" />
+        <rect
+           x="78"
+           y="50"
+           width="7"
+           height="7"
+           id="rect27" />
+        <rect
+           x="1"
+           y="57"
+           width="7"
+           height="7"
+           id="rect28" />
+        <rect
+           x="8"
+           y="57"
+           width="7"
+           height="7"
+           id="rect29" />
+        <rect
+           x="29"
+           y="57"
+           width="7"
+           height="7"
+           id="rect30" />
+        <rect
+           x="36"
+           y="57"
+           width="7"
+           height="7"
+           id="rect31" />
+        <rect
+           x="43"
+           y="57"
+           width="7"
+           height="7"
+           id="rect32" />
+        <rect
+           x="71"
+           y="57"
+           width="7"
+           height="7"
+           id="rect33" />
+        <rect
+           x="78"
+           y="57"
+           width="7"
+           height="7"
+           id="rect34" />
+        <rect
+           x="106"
+           y="57"
+           width="7"
+           height="7"
+           id="rect35" />
+        <rect
+           x="120"
+           y="57"
+           width="7"
+           height="7"
+           id="rect36" />
+        <rect
+           x="127"
+           y="57"
+           width="7"
+           height="7"
+           id="rect37" />
+        <rect
+           x="134"
+           y="57"
+           width="7"
+           height="7"
+           id="rect38" />
+        <rect
+           x="141"
+           y="57"
+           width="7"
+           height="7"
+           id="rect39" />
+        <rect
+           x="1"
+           y="64"
+           width="7"
+           height="7"
+           id="rect40" />
+        <rect
+           x="36"
+           y="64"
+           width="7"
+           height="7"
+           id="rect41" />
+        <rect
+           x="57"
+           y="64"
+           width="7"
+           height="7"
+           id="rect42" />
+        <rect
+           x="64"
+           y="64"
+           width="7"
+           height="7"
+           id="rect43" />
+        <rect
+           x="85"
+           y="64"
+           width="7"
+           height="7"
+           id="rect44" />
+        <rect
+           x="99"
+           y="64"
+           width="7"
+           height="7"
+           id="rect45" />
+        <rect
+           x="113"
+           y="64"
+           width="7"
+           height="7"
+           id="rect46" />
+        <rect
+           x="134"
+           y="64"
+           width="7"
+           height="7"
+           id="rect47" />
+        <rect
+           x="1"
+           y="71"
+           width="7"
+           height="7"
+           id="rect48" />
+        <rect
+           x="22"
+           y="71"
+           width="7"
+           height="7"
+           id="rect49" />
+        <rect
+           x="36"
+           y="71"
+           width="7"
+           height="7"
+           id="rect50" />
+        <rect
+           x="43"
+           y="71"
+           width="7"
+           height="7"
+           id="rect51" />
+        <rect
+           x="64"
+           y="71"
+           width="7"
+           height="7"
+           id="rect52" />
+        <rect
+           x="71"
+           y="71"
+           width="7"
+           height="7"
+           id="rect53" />
+        <rect
+           x="85"
+           y="71"
+           width="7"
+           height="7"
+           id="rect54" />
+        <rect
+           x="106"
+           y="71"
+           width="7"
+           height="7"
+           id="rect55" />
+        <rect
+           x="120"
+           y="71"
+           width="7"
+           height="7"
+           id="rect56" />
+        <rect
+           x="127"
+           y="71"
+           width="7"
+           height="7"
+           id="rect57" />
+        <rect
+           x="141"
+           y="71"
+           width="7"
+           height="7"
+           id="rect58" />
+        <rect
+           x="15"
+           y="78"
+           width="7"
+           height="7"
+           id="rect59" />
+        <rect
+           x="22"
+           y="78"
+           width="7"
+           height="7"
+           id="rect60" />
+        <rect
+           x="29"
+           y="78"
+           width="7"
+           height="7"
+           id="rect61" />
+        <rect
+           x="36"
+           y="78"
+           width="7"
+           height="7"
+           id="rect62" />
+        <rect
+           x="71"
+           y="78"
+           width="7"
+           height="7"
+           id="rect63" />
+        <rect
+           x="85"
+           y="78"
+           width="7"
+           height="7"
+           id="rect64" />
+        <rect
+           x="99"
+           y="78"
+           width="7"
+           height="7"
+           id="rect65" />
+        <rect
+           x="113"
+           y="78"
+           width="7"
+           height="7"
+           id="rect66" />
+        <rect
+           x="134"
+           y="78"
+           width="7"
+           height="7"
+           id="rect67" />
+        <rect
+           x="1"
+           y="85"
+           width="7"
+           height="7"
+           id="rect68" />
+        <rect
+           x="15"
+           y="85"
+           width="7"
+           height="7"
+           id="rect69" />
+        <rect
+           x="22"
+           y="85"
+           width="7"
+           height="7"
+           id="rect70" />
+        <rect
+           x="36"
+           y="85"
+           width="7"
+           height="7"
+           id="rect71" />
+        <rect
+           x="43"
+           y="85"
+           width="7"
+           height="7"
+           id="rect72" />
+        <rect
+           x="50"
+           y="85"
+           width="7"
+           height="7"
+           id="rect73" />
+        <rect
+           x="64"
+           y="85"
+           width="7"
+           height="7"
+           id="rect74" />
+        <rect
+           x="106"
+           y="85"
+           width="7"
+           height="7"
+           id="rect75" />
+        <rect
+           x="113"
+           y="85"
+           width="7"
+           height="7"
+           id="rect76" />
+        <rect
+           x="134"
+           y="85"
+           width="7"
+           height="7"
+           id="rect77" />
+        <rect
+           x="141"
+           y="85"
+           width="7"
+           height="7"
+           id="rect78" />
+        <rect
+           x="57"
+           y="92"
+           width="7"
+           height="7"
+           id="rect79" />
+        <rect
+           x="64"
+           y="92"
+           width="7"
+           height="7"
+           id="rect80" />
+        <rect
+           x="71"
+           y="92"
+           width="7"
+           height="7"
+           id="rect81" />
+        <rect
+           x="78"
+           y="92"
+           width="7"
+           height="7"
+           id="rect82" />
+        <rect
+           x="85"
+           y="92"
+           width="7"
+           height="7"
+           id="rect83" />
+        <rect
+           x="92"
+           y="92"
+           width="7"
+           height="7"
+           id="rect84" />
+        <rect
+           x="99"
+           y="92"
+           width="7"
+           height="7"
+           id="rect85" />
+        <rect
+           x="106"
+           y="92"
+           width="7"
+           height="7"
+           id="rect86" />
+        <rect
+           x="120"
+           y="92"
+           width="7"
+           height="7"
+           id="rect87" />
+        <rect
+           x="127"
+           y="92"
+           width="7"
+           height="7"
+           id="rect88" />
+        <rect
+           x="85"
+           y="99"
+           width="7"
+           height="7"
+           id="rect89" />
+        <rect
+           x="92"
+           y="99"
+           width="7"
+           height="7"
+           id="rect90" />
+        <rect
+           x="141"
+           y="99"
+           width="7"
+           height="7"
+           id="rect91" />
+        <rect
+           x="57"
+           y="106"
+           width="7"
+           height="7"
+           id="rect92" />
+        <rect
+           x="64"
+           y="106"
+           width="7"
+           height="7"
+           id="rect93" />
+        <rect
+           x="99"
+           y="106"
+           width="7"
+           height="7"
+           id="rect94" />
+        <rect
+           x="106"
+           y="106"
+           width="7"
+           height="7"
+           id="rect95" />
+        <rect
+           x="113"
+           y="106"
+           width="7"
+           height="7"
+           id="rect96" />
+        <rect
+           x="57"
+           y="113"
+           width="7"
+           height="7"
+           id="rect97" />
+        <rect
+           x="64"
+           y="113"
+           width="7"
+           height="7"
+           id="rect98" />
+        <rect
+           x="92"
+           y="113"
+           width="7"
+           height="7"
+           id="rect99" />
+        <rect
+           x="99"
+           y="113"
+           width="7"
+           height="7"
+           id="rect100" />
+        <rect
+           x="106"
+           y="113"
+           width="7"
+           height="7"
+           id="rect101" />
+        <rect
+           x="127"
+           y="113"
+           width="7"
+           height="7"
+           id="rect102" />
+        <rect
+           x="64"
+           y="120"
+           width="7"
+           height="7"
+           id="rect103" />
+        <rect
+           x="78"
+           y="120"
+           width="7"
+           height="7"
+           id="rect104" />
+        <rect
+           x="92"
+           y="120"
+           width="7"
+           height="7"
+           id="rect105" />
+        <rect
+           x="106"
+           y="120"
+           width="7"
+           height="7"
+           id="rect106" />
+        <rect
+           x="120"
+           y="120"
+           width="7"
+           height="7"
+           id="rect107" />
+        <rect
+           x="127"
+           y="120"
+           width="7"
+           height="7"
+           id="rect108" />
+        <rect
+           x="134"
+           y="120"
+           width="7"
+           height="7"
+           id="rect109" />
+        <rect
+           x="141"
+           y="120"
+           width="7"
+           height="7"
+           id="rect110" />
+        <rect
+           x="64"
+           y="127"
+           width="7"
+           height="7"
+           id="rect111" />
+        <rect
+           x="99"
+           y="127"
+           width="7"
+           height="7"
+           id="rect112" />
+        <rect
+           x="120"
+           y="127"
+           width="7"
+           height="7"
+           id="rect113" />
+        <rect
+           x="127"
+           y="127"
+           width="7"
+           height="7"
+           id="rect114" />
+        <rect
+           x="57"
+           y="134"
+           width="7"
+           height="7"
+           id="rect115" />
+        <rect
+           x="64"
+           y="134"
+           width="7"
+           height="7"
+           id="rect116" />
+        <rect
+           x="78"
+           y="134"
+           width="7"
+           height="7"
+           id="rect117" />
+        <rect
+           x="113"
+           y="134"
+           width="7"
+           height="7"
+           id="rect118" />
+        <rect
+           x="120"
+           y="134"
+           width="7"
+           height="7"
+           id="rect119" />
+        <rect
+           x="141"
+           y="134"
+           width="7"
+           height="7"
+           id="rect120" />
+        <rect
+           x="57"
+           y="141"
+           width="7"
+           height="7"
+           id="rect121" />
+        <rect
+           x="64"
+           y="141"
+           width="7"
+           height="7"
+           id="rect122" />
+        <rect
+           x="71"
+           y="141"
+           width="7"
+           height="7"
+           id="rect123" />
+        <rect
+           x="85"
+           y="141"
+           width="7"
+           height="7"
+           id="rect124" />
+        <rect
+           x="99"
+           y="141"
+           width="7"
+           height="7"
+           id="rect125" />
+        <rect
+           x="106"
+           y="141"
+           width="7"
+           height="7"
+           id="rect126" />
+        <rect
+           x="113"
+           y="141"
+           width="7"
+           height="7"
+           id="rect127" />
+        <rect
+           x="120"
+           y="141"
+           width="7"
+           height="7"
+           id="rect128" />
+        <rect
+           x="134"
+           y="141"
+           width="7"
+           height="7"
+           id="rect129" />
+        <rect
+           x="141"
+           y="141"
+           width="7"
+           height="7"
+           id="rect130" />
+        <path
+           clip-rule="evenodd"
+           d="M 1,1 V 50 H 50 V 1 Z M 8,8 H 43 V 43 H 8 Z"
+           id="path130" />
+        <rect
+           x="15"
+           y="15"
+           width="7"
+           height="7"
+           id="rect131" />
+        <rect
+           x="22"
+           y="15"
+           width="7"
+           height="7"
+           id="rect132" />
+        <rect
+           x="29"
+           y="15"
+           width="7"
+           height="7"
+           id="rect133" />
+        <rect
+           x="15"
+           y="22"
+           width="7"
+           height="7"
+           id="rect134" />
+        <rect
+           x="22"
+           y="22"
+           width="7"
+           height="7"
+           id="rect135" />
+        <rect
+           x="29"
+           y="22"
+           width="7"
+           height="7"
+           id="rect136" />
+        <rect
+           x="15"
+           y="29"
+           width="7"
+           height="7"
+           id="rect137" />
+        <rect
+           x="22"
+           y="29"
+           width="7"
+           height="7"
+           id="rect138" />
+        <rect
+           x="29"
+           y="29"
+           width="7"
+           height="7"
+           id="rect139" />
+        <path
+           clip-rule="evenodd"
+           d="m 99,1 v 49 h 49 V 1 Z m 7,7 h 35 v 35 h -35 z"
+           transform="rotate(90,123.5,25.5)"
+           id="path139" />
+        <rect
+           x="113"
+           y="15"
+           width="7"
+           height="7"
+           id="rect140" />
+        <rect
+           x="120"
+           y="15"
+           width="7"
+           height="7"
+           id="rect141" />
+        <rect
+           x="127"
+           y="15"
+           width="7"
+           height="7"
+           id="rect142" />
+        <rect
+           x="113"
+           y="22"
+           width="7"
+           height="7"
+           id="rect143" />
+        <rect
+           x="120"
+           y="22"
+           width="7"
+           height="7"
+           id="rect144" />
+        <rect
+           x="127"
+           y="22"
+           width="7"
+           height="7"
+           id="rect145" />
+        <rect
+           x="113"
+           y="29"
+           width="7"
+           height="7"
+           id="rect146" />
+        <rect
+           x="120"
+           y="29"
+           width="7"
+           height="7"
+           id="rect147" />
+        <rect
+           x="127"
+           y="29"
+           width="7"
+           height="7"
+           id="rect148" />
+        <path
+           clip-rule="evenodd"
+           d="m 1,99 v 49 H 50 V 99 Z m 7,7 h 35 v 35 H 8 Z"
+           transform="rotate(-90,25.5,123.5)"
+           id="path148" />
+        <rect
+           x="15"
+           y="113"
+           width="7"
+           height="7"
+           id="rect149" />
+        <rect
+           x="22"
+           y="113"
+           width="7"
+           height="7"
+           id="rect150" />
+        <rect
+           x="29"
+           y="113"
+           width="7"
+           height="7"
+           id="rect151" />
+        <rect
+           x="15"
+           y="120"
+           width="7"
+           height="7"
+           id="rect152" />
+        <rect
+           x="22"
+           y="120"
+           width="7"
+           height="7"
+           id="rect153" />
+        <rect
+           x="29"
+           y="120"
+           width="7"
+           height="7"
+           id="rect154" />
+        <rect
+           x="15"
+           y="127"
+           width="7"
+           height="7"
+           id="rect155" />
+        <rect
+           x="22"
+           y="127"
+           width="7"
+           height="7"
+           id="rect156" />
+        <rect
+           x="29"
+           y="127"
+           width="7"
+           height="7"
+           id="rect157" />
+      </clipPath>
+    </defs>
+    <rect
+       x="0"
+       y="0"
+       height="150"
+       width="150"
+       clip-path="url(#clip-path-background-color-5)"
+       fill="#ffffff"
+       id="rect158" />
+    <rect
+       x="0"
+       y="0"
+       height="150"
+       width="150"
+       clip-path="url(#clip-path-dot-color-5)"
+       fill="#000000"
+       id="rect159" />
+  </g>
+  <!-- white square behind the code: the editor sets its size to the drawn code (full width, from just above the code to the bottom edge) -->
+  <rect
+     id="code-bg"
+     fill="#ffffff"
+     x="0.15"
+     y="48.6"
+     width="21.83"
+     height="3.4" />
+  <!-- the code: Barlow Semi Condensed SemiBold (SIL Open Font License) stands in for DIN Alternate; the editor draws number codes as outlines -->
+  <text
+     id="code"
+     x="11.04"
+     y="51.009197"
+     text-anchor="middle"
+     font-family="'Barlow Semi Condensed', 'DIN Alternate', 'Arial Narrow', sans-serif"
+     font-weight="600"
+     font-size="6"
+     fill="#000000"
+     style="font-size:2.46944px">######CODE######</text>
+  <path
+     id="text161"
+     style="font-weight:bold;font-size:2.46944px;font-family:Oswald;-inkscape-font-specification:'Oswald Bold';text-align:end;text-anchor:end"
+     d="M 4.9254069 17.454875 C 4.7755944 17.454875 4.6571265 17.48126 4.569873 17.53394 C 4.4826195 17.584975 4.4201522 17.659017 4.3822876 17.756148 C 4.344423 17.853279 4.3254435 17.97081 4.3254435 18.109098 L 4.3254435 18.852205 C 4.3254435 18.988847 4.344423 19.106894 4.3822876 19.205672 C 4.4201524 19.304451 4.4826196 19.379852 4.569873 19.432532 C 4.6571265 19.485212 4.7755944 19.511597 4.9254069 19.511597 L 4.9476278 19.511597 C 4.9542118 19.511597 4.9611949 19.511196 4.9677816 19.50953 C 5.0023539 19.562213 5.0439667 19.613105 5.0933553 19.662492 C 5.1443901 19.713526 5.195799 19.757013 5.2468343 19.793233 C 5.2978692 19.8311 5.3413571 19.858422 5.3775757 19.874882 L 5.4716268 19.612882 C 5.4485788 19.601356 5.4254283 19.58561 5.4023804 19.565857 C 5.3793324 19.547744 5.3561819 19.527409 5.333134 19.504362 C 5.310086 19.482955 5.2878733 19.460746 5.2664714 19.437699 C 5.3306768 19.404773 5.381569 19.360347 5.4194336 19.304374 C 5.4589449 19.2484 5.4872035 19.182699 5.5036662 19.10697 C 5.5217755 19.031241 5.5305379 18.946044 5.5305379 18.852205 L 5.5305379 18.109098 C 5.5305379 17.97081 5.5115585 17.853279 5.4736938 17.756148 C 5.4358292 17.659015 5.3724244 17.584973 5.2835246 17.53394 C 5.1962711 17.48126 5.0768657 17.454875 4.9254069 17.454875 z M 8.8740031 17.454875 C 8.7011425 17.454875 8.5646328 17.499721 8.464209 17.590267 C 8.3637852 17.679167 8.3138306 17.808789 8.3138306 17.978357 C 8.3138306 18.098536 8.3392764 18.1999 8.3903117 18.282214 C 8.442993 18.362882 8.5073354 18.435049 8.5830648 18.499255 L 8.7556641 18.650151 C 8.8231624 18.707771 8.8768671 18.76513 8.9163778 18.82275 C 8.9558891 18.878724 8.9752889 18.947658 8.9752889 19.029972 C 8.9752889 19.064546 8.9678847 19.097911 8.953068 19.129191 C 8.9398974 19.160471 8.9102805 19.1757 8.8641846 19.1757 C 8.8279659 19.1757 8.7969909 19.164123 8.7706502 19.141077 C 8.7459556 19.118027 8.726039 19.080585 8.7112223 19.027905 C 8.6980523 18.975224 8.6906481 18.905773 8.6890015 18.820166 L 8.3112467 18.87701 C 8.3161861 19.025177 8.3402737 19.146457 8.383077 19.240295 C 8.4258805 19.332491 8.4887686 19.400487 8.5727295 19.444934 C 8.6566903 19.489387 8.7612872 19.511597 8.8864054 19.511597 C 8.9934144 19.511597 9.0860155 19.489387 9.1633911 19.444934 C 9.2424134 19.400485 9.3030056 19.340313 9.3458089 19.264583 C 9.3886122 19.187208 9.4098877 19.10159 9.4098877 19.007751 C 9.4098877 18.869463 9.3798498 18.753808 9.3189372 18.659969 C 9.2596707 18.56613 9.186049 18.481871 9.0987956 18.407788 L 8.933431 18.262061 C 8.875811 18.211023 8.8290897 18.162426 8.7928711 18.116333 C 8.7582991 18.06859 8.7406779 18.007998 8.7406779 17.933915 C 8.7406779 17.899345 8.7499571 17.864619 8.7680664 17.830046 C 8.7878217 17.795472 8.8183764 17.778369 8.8595337 17.778369 C 8.8973983 17.778369 8.9251402 17.790366 8.9432495 17.815059 C 8.9613575 17.838104 8.9729327 17.871892 8.9778727 17.916345 C 8.9844574 17.959149 8.9886284 18.010558 8.9902751 18.069824 L 9.3706136 18.022799 C 9.3689676 17.963533 9.3615634 17.901487 9.3483927 17.83728 C 9.3368688 17.771428 9.3137183 17.709899 9.2791463 17.652279 C 9.2462208 17.593014 9.1966869 17.545355 9.130835 17.509135 C 9.0666296 17.472915 8.9810121 17.454875 8.8740031 17.454875 z M 0.8088623 17.481746 L 0.8088623 19.482141 L 1.2512126 19.482141 L 1.2512126 18.632581 L 1.4289795 18.632581 C 1.5376347 18.632581 1.6357649 18.616835 1.7230184 18.585555 C 1.8102716 18.554276 1.8792056 18.498275 1.9302409 18.417607 C 1.9812762 18.335292 2.006722 18.216824 2.006722 18.062073 C 2.006722 17.938601 1.9877426 17.834004 1.9498779 17.748397 C 1.9120132 17.661147 1.8546544 17.595446 1.7772786 17.550993 C 1.699903 17.5049 1.6008353 17.481746 1.4806559 17.481746 L 0.8088623 17.481746 z M 2.2020589 17.481746 L 2.2020589 19.482141 L 2.6438924 19.482141 L 2.6438924 17.481746 L 2.2020589 17.481746 z M 2.9425822 17.481746 L 2.9425822 19.482141 L 3.3849325 19.482141 L 3.3849325 18.632581 L 3.5626994 18.632581 C 3.6713546 18.632581 3.7689681 18.616835 3.8562215 18.585555 C 3.9434748 18.554276 4.0129255 18.498275 4.0639608 18.417607 C 4.1149961 18.335292 4.1404419 18.216824 4.1404419 18.062073 C 4.1404419 17.938601 4.1214624 17.834004 4.0835978 17.748397 C 4.0457331 17.661147 3.9878575 17.595446 3.9104818 17.550993 C 3.833106 17.5049 3.7345551 17.481746 3.6143758 17.481746 L 2.9425822 17.481746 z M 5.784786 17.481746 L 5.784786 18.862541 C 5.784786 19.002475 5.8024072 19.120943 5.8369792 19.218075 C 5.8715513 19.313561 5.9317227 19.386666 6.0173299 19.437699 C 6.1045834 19.487086 6.2244095 19.511597 6.3775146 19.511597 C 6.5306198 19.511597 6.6500251 19.487086 6.7356323 19.437699 C 6.8212396 19.386665 6.8814111 19.31356 6.9159831 19.218075 C 6.9522017 19.120943 6.9702433 19.001958 6.9702433 18.862024 L 6.9702433 17.481746 L 6.5309937 17.481746 L 6.5309937 18.929203 C 6.5309937 18.970358 6.527245 19.011033 6.5206584 19.052193 C 6.5157197 19.093351 6.5027863 19.127139 6.4813843 19.153479 C 6.4599826 19.179819 6.4252573 19.19327 6.3775146 19.19327 C 6.3314184 19.19327 6.2972098 19.179819 6.2741618 19.153479 C 6.2527618 19.127141 6.2383738 19.093353 6.2317871 19.052193 C 6.2252004 19.011039 6.2219686 18.970363 6.2219686 18.929203 L 6.2219686 17.481746 L 5.784786 17.481746 z M 7.2518799 17.481746 L 7.2518799 19.482141 L 8.1557007 19.482141 L 8.1557007 19.183451 L 7.6937134 19.183451 L 7.6937134 18.585555 L 8.0420125 18.585555 L 8.0420125 18.279631 L 7.6937134 18.279631 L 7.6937134 17.78302 L 8.150533 17.78302 L 8.150533 17.481746 L 7.2518799 17.481746 z M 9.5039388 17.481746 L 9.5039388 17.810409 L 9.8052124 17.810409 L 9.8052124 19.482141 L 10.24963 19.482141 L 10.24963 17.810409 L 10.548319 17.810409 L 10.548319 17.481746 L 9.5039388 17.481746 z M 16.951546 17.485364 C 16.801734 17.485364 16.683266 17.511749 16.596012 17.564429 C 16.508761 17.615464 16.446294 17.689506 16.408427 17.786637 C 16.37056 17.883769 16.351583 18.001299 16.351583 18.139587 L 16.351583 18.882694 C 16.351583 19.019337 16.37056 19.137384 16.408427 19.236161 C 16.446292 19.334941 16.508759 19.410341 16.596012 19.463021 C 16.683266 19.515701 16.801734 19.542086 16.951546 19.542086 C 17.103005 19.542086 17.222411 19.515701 17.309664 19.463021 C 17.398562 19.410339 17.461967 19.334939 17.499833 19.236161 C 17.5377 19.137384 17.556677 19.019337 17.556677 18.882694 L 17.556677 18.139587 C 17.556677 18.001299 17.5377 17.883769 17.499833 17.786637 C 17.461969 17.689504 17.398564 17.615462 17.309664 17.564429 C 17.222411 17.511749 17.103005 17.485364 16.951546 17.485364 z M 11.550842 17.512236 L 11.550842 19.51263 L 12.454663 19.51263 L 12.454663 19.21394 L 11.992676 19.21394 L 11.992676 18.616044 L 12.340975 18.616044 L 12.340975 18.31012 L 11.992676 18.31012 L 11.992676 17.813509 L 12.449495 17.813509 L 12.449495 17.512236 L 11.550842 17.512236 z M 12.540963 17.512236 L 12.911483 18.435693 L 12.52391 19.51263 L 12.889262 19.51263 L 13.104236 18.914734 L 13.348665 19.51263 L 13.763627 19.51263 L 13.37347 18.551965 L 13.723836 17.512236 L 13.3559 17.512236 L 13.178133 18.053288 L 12.958508 17.512236 L 12.540963 17.512236 z M 13.926408 17.512236 L 13.926408 19.51263 L 14.368241 19.51263 L 14.368241 18.66307 L 14.546008 18.66307 C 14.654664 18.66307 14.752794 18.647324 14.840047 18.616044 C 14.927302 18.584764 14.996236 18.528764 15.04727 18.448096 C 15.098303 18.365781 15.124268 18.247314 15.124268 18.092562 C 15.124268 17.96909 15.10529 17.864493 15.067424 17.778886 C 15.029559 17.691636 14.971683 17.625935 14.894307 17.581482 C 14.816932 17.535389 14.718381 17.512236 14.598201 17.512236 L 13.926408 17.512236 z M 15.316504 17.512236 L 15.316504 19.51263 L 16.218258 19.51263 L 16.218258 19.21394 L 15.758854 19.21394 L 15.758854 17.512236 L 15.316504 17.512236 z M 17.825395 17.512236 L 17.825395 19.51263 L 18.267745 19.51263 L 18.267745 18.616044 L 18.393835 18.616044 L 18.61346 19.51263 L 19.07028 19.51263 L 18.795878 18.544731 C 18.861729 18.513448 18.9122 18.474552 18.946773 18.428459 C 18.982987 18.380717 19.007497 18.324717 19.020671 18.26051 C 19.033837 18.196305 19.040824 18.1232 19.040824 18.040885 C 19.040824 17.900951 19.012565 17.793121 18.956592 17.717391 C 18.902265 17.640016 18.825926 17.586311 18.727148 17.556677 C 18.628371 17.527044 18.511261 17.512236 18.376265 17.512236 L 17.825395 17.512236 z M 19.297656 17.512236 L 19.297656 19.51263 L 20.201477 19.51263 L 20.201477 19.21394 L 19.73949 19.21394 L 19.73949 18.616044 L 20.087789 18.616044 L 20.087789 18.31012 L 19.73949 18.31012 L 19.73949 17.813509 L 20.196309 17.813509 L 20.196309 17.512236 L 19.297656 17.512236 z M 20.401465 17.512236 L 20.401465 19.51263 L 20.843298 19.51263 L 20.843298 18.616044 L 20.969389 18.616044 L 21.189014 19.51263 L 21.645833 19.51263 L 21.371948 18.544731 C 21.437799 18.513448 21.487753 18.474552 21.522327 18.428459 C 21.55854 18.380717 21.583051 18.324717 21.596224 18.26051 C 21.609391 18.196305 21.616378 18.1232 21.616378 18.040885 C 21.616378 17.900951 21.588118 17.793121 21.532145 17.717391 C 21.477818 17.640016 21.40148 17.586311 21.302702 17.556677 C 21.203925 17.527044 21.086815 17.512236 20.951819 17.512236 L 20.401465 17.512236 z M 4.9254069 17.765967 C 4.9715029 17.765967 5.0052907 17.777543 5.0266927 17.80059 C 5.0480934 17.823637 5.0624807 17.853254 5.0690674 17.889473 C 5.075654 17.924043 5.0788859 17.961065 5.0788859 18.000578 L 5.0788859 18.96331 C 5.0788859 19.001172 5.075654 19.038194 5.0690674 19.074414 C 5.0624821 19.110634 5.0480947 19.140251 5.0266927 19.163298 C 5.0052907 19.186344 4.9715029 19.197921 4.9254069 19.197921 C 4.8793109 19.197921 4.8460398 19.186344 4.8246379 19.163298 C 4.8048839 19.140251 4.7914337 19.110634 4.784847 19.074414 C 4.779907 19.038198 4.7776123 19.001176 4.7776123 18.96331 L 4.7776123 18.000578 C 4.7776123 17.961068 4.779907 17.924047 4.784847 17.889473 C 4.7914323 17.853254 4.8048825 17.823637 4.8246379 17.80059 C 4.8460398 17.777543 4.8793109 17.765967 4.9254069 17.765967 z M 1.2512126 17.792839 L 1.3969401 17.792839 C 1.4562069 17.792839 1.4996948 17.804415 1.5276815 17.827462 C 1.5556668 17.850508 1.5727713 17.882 1.5793579 17.921513 C 1.5875892 17.959379 1.5917603 18.003805 1.5917603 18.054838 C 1.5917603 18.115749 1.5871688 18.165703 1.5772909 18.205216 C 1.5690589 18.24473 1.5505005 18.274347 1.5225138 18.2941 C 1.4945272 18.313853 1.4538519 18.324072 1.3995239 18.324072 L 1.2512126 18.324072 L 1.2512126 17.792839 z M 3.3849325 17.792839 L 3.5301432 17.792839 C 3.5894101 17.792839 3.6334147 17.804415 3.6614014 17.827462 C 3.6893867 17.850508 3.7064911 17.882 3.7130778 17.921513 C 3.7213091 17.959379 3.7254801 18.003805 3.7254801 18.054838 C 3.7254801 18.115749 3.720372 18.165703 3.710494 18.205216 C 3.7022627 18.24473 3.684221 18.274347 3.6562337 18.2941 C 3.6282471 18.313853 3.587055 18.324072 3.5327271 18.324072 L 3.3849325 18.324072 L 3.3849325 17.792839 z M 16.951546 17.796456 C 16.997644 17.796456 17.031432 17.808032 17.052832 17.831079 C 17.074219 17.854126 17.08809 17.883743 17.09469 17.919963 C 17.10129 17.954532 17.104508 17.991554 17.104508 18.031067 L 17.104508 18.993799 C 17.104508 19.031662 17.10129 19.068683 17.09469 19.104903 C 17.088103 19.141123 17.074232 19.17074 17.052832 19.193787 C 17.031427 19.216833 16.99764 19.22841 16.951546 19.22841 C 16.905448 19.22841 16.87166 19.216833 16.85026 19.193787 C 16.83052 19.17074 16.81707 19.141123 16.81047 19.104903 C 16.805536 19.068687 16.803235 19.031665 16.803235 18.993799 L 16.803235 18.031067 C 16.803235 17.991558 16.806453 17.954536 16.813053 17.919963 C 16.81964 17.883743 16.833511 17.854126 16.854911 17.831079 C 16.876311 17.808032 16.90874 17.796456 16.951546 17.796456 z M 18.267745 17.808858 L 18.410889 17.808858 C 18.494849 17.808858 18.552208 17.832432 18.583488 17.880172 C 18.614768 17.927914 18.630514 17.994552 18.630514 18.08016 C 18.630514 18.139423 18.623106 18.190832 18.608293 18.233639 C 18.595126 18.274798 18.571552 18.30671 18.536979 18.329757 C 18.502408 18.351157 18.453812 18.361796 18.391252 18.361796 L 18.267745 18.361796 L 18.267745 17.808858 z M 20.843298 17.808858 L 20.986442 17.808858 C 21.070403 17.808858 21.128278 17.832432 21.159558 17.880172 C 21.190838 17.927914 21.206067 17.994552 21.206067 18.08016 C 21.206067 18.139423 21.198659 18.190832 21.183846 18.233639 C 21.170679 18.274798 21.147106 18.30671 21.112533 18.329757 C 21.077962 18.351157 21.029365 18.361796 20.966805 18.361796 L 20.843298 18.361796 L 20.843298 17.808858 z M 14.368241 17.823328 L 14.513969 17.823328 C 14.573236 17.823328 14.61724 17.834904 14.645227 17.857951 C 14.6732 17.880997 14.690303 17.912489 14.696903 17.952002 C 14.705137 17.989869 14.709306 18.034294 14.709306 18.085327 C 14.709306 18.146238 14.7042 18.196192 14.69432 18.235706 C 14.686086 18.275219 14.668046 18.304836 14.640059 18.324589 C 14.612071 18.344342 14.570879 18.354561 14.516553 18.354561 L 14.368241 18.354561 L 14.368241 17.823328 z " />
+</svg>
+`;
+// Digit outlines of Barlow Semi Condensed SemiBold (SIL Open Font License 1.1, (c) The Barlow Project Authors): [advance, path] per digit,
+// in em units, y down. Number codes on a plaque are drawn with these, so the laser software needs no font.
+const PLAQUE_DIGITS = {"0":[0.509,"M0.2540 0.0110Q0.1600 0.0110 0.1035-0.0455Q0.0470-0.1020 0.0470-0.1960L0.0470-0.5040Q0.0470-0.5980 0.1035-0.6540Q0.1600-0.7100 0.2540-0.7100Q0.3490-0.7100 0.4055-0.6540Q0.4620-0.5980 0.4620-0.5040L0.4620-0.1960Q0.4620-0.1020 0.4055-0.0455Q0.3490 0.0110 0.2540 0.0110M0.2540-0.0900Q0.2960-0.0900 0.3210-0.1170Q0.3460-0.1440 0.3460-0.1890L0.3460-0.5090Q0.3460-0.5550 0.3210-0.5820Q0.2960-0.6090 0.2540-0.6090Q0.2130-0.6090 0.1880-0.5820Q0.1630-0.5550 0.1630-0.5090L0.1630-0.1890Q0.1630-0.1440 0.1880-0.1170Q0.2130-0.0900 0.2540-0.0900"],"1":[0.313,"M0.1340-0.6970Q0.1390-0.7000 0.1490-0.7000L0.2450-0.7000Q0.2500-0.7000 0.2535-0.6965Q0.2570-0.6930 0.2570-0.6880L0.2570-0.0120Q0.2570-0.0070 0.2535-0.0035Q0.2500 0 0.2450 0L0.1530 0Q0.1480 0 0.1445-0.0035Q0.1410-0.0070 0.1410-0.0120L0.1410-0.5790Q0.1410-0.5810 0.1390-0.5830Q0.1370-0.5850 0.1350-0.5840L0.0440-0.5590L0.0400-0.5580Q0.0300-0.5580 0.0300-0.5690L0.0270-0.6360Q0.0270-0.6460 0.0350-0.6500"],"2":[0.488,"M0.1880-0.1060Q0.1860-0.1040 0.1870-0.1020Q0.1880-0.1000 0.1910-0.1000L0.4420-0.1000Q0.4470-0.1000 0.4505-0.0965Q0.4540-0.0930 0.4540-0.0880L0.4540-0.0120Q0.4540-0.0070 0.4505-0.0035Q0.4470 0 0.4420 0L0.0530 0Q0.0480 0 0.0445-0.0035Q0.0410-0.0070 0.0410-0.0120L0.0410-0.0890Q0.0410-0.0960 0.0460-0.1040Q0.1550-0.2360 0.2470-0.3580Q0.3220-0.4610 0.3220-0.5180Q0.3220-0.5590 0.2990-0.5835Q0.2760-0.6080 0.2380-0.6080Q0.2010-0.6080 0.1780-0.5840Q0.1550-0.5600 0.1550-0.5200L0.1550-0.4870Q0.1550-0.4820 0.1515-0.4785Q0.1480-0.4750 0.1430-0.4750L0.0500-0.4750Q0.0450-0.4750 0.0415-0.4785Q0.0380-0.4820 0.0380-0.4870L0.0380-0.5300Q0.0420-0.6100 0.0980-0.6590Q0.1540-0.7080 0.2400-0.7080Q0.3000-0.7080 0.3450-0.6835Q0.3900-0.6590 0.4145-0.6160Q0.4390-0.5730 0.4390-0.5190Q0.4390-0.4730 0.4195-0.4250Q0.4000-0.3770 0.3600-0.3220Q0.3230-0.2700 0.2370-0.1660Q0.2200-0.1460 0.1880-0.1060"],"3":[0.478,"M0.4140-0.3330Q0.4340-0.2840 0.4340-0.2200Q0.4340-0.1560 0.4130-0.1080Q0.3920-0.0520 0.3475-0.0220Q0.3030 0.0080 0.2350 0.0080Q0.1580 0.0080 0.1060-0.0325Q0.0540-0.0730 0.0410-0.1410Q0.0360-0.1700 0.0340-0.2090Q0.0340-0.2210 0.0460-0.2210L0.1380-0.2210Q0.1500-0.2210 0.1500-0.2090Q0.1520-0.1810 0.1560-0.1610Q0.1620-0.1290 0.1830-0.1105Q0.2040-0.0920 0.2350-0.0920Q0.2640-0.0920 0.2840-0.1080Q0.3040-0.1240 0.3120-0.1530Q0.3200-0.1880 0.3200-0.2290Q0.3200-0.2790 0.3100-0.3100Q0.2900-0.3680 0.2350-0.3680Q0.2190-0.3680 0.2010-0.3580Q0.1970-0.3550 0.1930-0.3550Q0.1880-0.3550 0.1840-0.3590L0.1380-0.4110Q0.1340-0.4150 0.1340-0.4200Q0.1340-0.4250 0.1370-0.4280L0.2840-0.5940Q0.2890-0.6000 0.2810-0.6000L0.0560-0.6000Q0.0510-0.6000 0.0475-0.6035Q0.0440-0.6070 0.0440-0.6120L0.0440-0.6880Q0.0440-0.6930 0.0475-0.6965Q0.0510-0.7000 0.0560-0.7000L0.4180-0.7000Q0.4230-0.7000 0.4265-0.6965Q0.4300-0.6930 0.4300-0.6880L0.4300-0.6080Q0.4300-0.5990 0.4250-0.5940L0.2930-0.4370Q0.2900-0.4320 0.2950-0.4310Q0.3370-0.4250 0.3675-0.3995Q0.3980-0.3740 0.4140-0.3330"],"4":[0.522,"M0.4760-0.2870Q0.4810-0.2870 0.4845-0.2835Q0.4880-0.2800 0.4880-0.2750L0.4880-0.1950Q0.4880-0.1900 0.4845-0.1865Q0.4810-0.1830 0.4760-0.1830L0.4400-0.1830Q0.4350-0.1830 0.4350-0.1780L0.4350-0.0120Q0.4350-0.0070 0.4315-0.0035Q0.4280 0 0.4230 0L0.3310 0Q0.3260 0 0.3225-0.0035Q0.3190-0.0070 0.3190-0.0120L0.3190-0.1780Q0.3190-0.1830 0.3140-0.1830L0.0400-0.1830Q0.0350-0.1830 0.0315-0.1865Q0.0280-0.1900 0.0280-0.1950L0.0280-0.2600Q0.0280-0.2660 0.0310-0.2750L0.1940-0.6910Q0.1970-0.7000 0.2080-0.7000L0.3060-0.7000Q0.3210-0.7000 0.3160-0.6860L0.1620-0.2930Q0.1610-0.2910 0.1625-0.2890Q0.1640-0.2870 0.1660-0.2870L0.3140-0.2870Q0.3190-0.2870 0.3190-0.2920L0.3190-0.4210Q0.3190-0.4260 0.3225-0.4295Q0.3260-0.4330 0.3310-0.4330L0.4230-0.4330Q0.4280-0.4330 0.4315-0.4295Q0.4350-0.4260 0.4350-0.4210L0.4350-0.2920Q0.4350-0.2870 0.4400-0.2870"],"5":[0.478,"M0.4290-0.3320Q0.4450-0.2850 0.4450-0.2190Q0.4450-0.1660 0.4350-0.1300Q0.4170-0.0640 0.3675-0.0285Q0.3180 0.0070 0.2440 0.0070Q0.1700 0.0070 0.1195-0.0300Q0.0690-0.0670 0.0530-0.1360Q0.0470-0.1620 0.0460-0.1760L0.0460-0.1780Q0.0460-0.1880 0.0580-0.1880L0.1510-0.1880Q0.1610-0.1880 0.1630-0.1770L0.1650-0.1650L0.1700-0.1510Q0.1780-0.1230 0.1970-0.1080Q0.2160-0.0930 0.2440-0.0930Q0.2740-0.0930 0.2940-0.1105Q0.3140-0.1280 0.3210-0.1600Q0.3280-0.1820 0.3280-0.2180Q0.3280-0.2540 0.3210-0.2810Q0.3140-0.3110 0.2940-0.3260Q0.2740-0.3410 0.2440-0.3410Q0.2170-0.3410 0.1965-0.3285Q0.1760-0.3160 0.1660-0.2920Q0.1630-0.2820 0.1530-0.2820L0.0570-0.2820Q0.0520-0.2820 0.0485-0.2855Q0.0450-0.2890 0.0450-0.2940L0.0450-0.6880Q0.0450-0.6930 0.0485-0.6965Q0.0520-0.7000 0.0570-0.7000L0.4150-0.7000Q0.4200-0.7000 0.4235-0.6965Q0.4270-0.6930 0.4270-0.6880L0.4270-0.6120Q0.4270-0.6070 0.4235-0.6035Q0.4200-0.6000 0.4150-0.6000L0.1660-0.6000Q0.1610-0.6000 0.1610-0.5950L0.1610-0.4090Q0.1610-0.4060 0.1630-0.4055Q0.1650-0.4050 0.1670-0.4070Q0.1870-0.4240 0.2140-0.4330Q0.2410-0.4420 0.2700-0.4420Q0.3290-0.4420 0.3700-0.4135Q0.4110-0.3850 0.4290-0.3320"],"6":[0.479,"M0.4270-0.3230Q0.4460-0.2770 0.4460-0.2190Q0.4460-0.1720 0.4330-0.1280Q0.4170-0.0630 0.3685-0.0280Q0.3200 0.0070 0.2460 0.0070Q0.1770 0.0070 0.1300-0.0250Q0.0830-0.0570 0.0640-0.1170L0.0620-0.1230Q0.0460-0.1590 0.0460-0.2150L0.0450-0.5300Q0.0450-0.6110 0.0995-0.6595Q0.1540-0.7080 0.2420-0.7080Q0.3260-0.7080 0.3790-0.6595Q0.4320-0.6110 0.4320-0.5320L0.4320-0.5090Q0.4320-0.5040 0.4285-0.5005Q0.4250-0.4970 0.4200-0.4970L0.3280-0.4970Q0.3230-0.4970 0.3195-0.5005Q0.3160-0.5040 0.3160-0.5090L0.3160-0.5220Q0.3160-0.5590 0.2950-0.5825Q0.2740-0.6060 0.2420-0.6060Q0.2070-0.6060 0.1845-0.5825Q0.1620-0.5590 0.1620-0.5200L0.1620-0.4130Q0.1620-0.4100 0.1640-0.4090Q0.1660-0.4080 0.1680-0.4100Q0.2060-0.4450 0.2610-0.4450Q0.3230-0.4450 0.3660-0.4125Q0.4090-0.3800 0.4270-0.3230M0.3200-0.1550Q0.3290-0.1870 0.3290-0.2220Q0.3290-0.2630 0.3170-0.2960Q0.2980-0.3490 0.2450-0.3490Q0.1910-0.3490 0.1720-0.2950Q0.1620-0.2660 0.1620-0.2200Q0.1620-0.1810 0.1700-0.1530Q0.1870-0.0930 0.2450-0.0930Q0.3030-0.0930 0.3200-0.1550"],"7":[0.44,"M0.1170 0Q0.1110 0 0.1085-0.0035Q0.1060-0.0070 0.1080-0.0140L0.3010-0.5940Q0.3030-0.6000 0.2970-0.6000L0.1210-0.6000Q0.1160-0.6000 0.1160-0.5950L0.1160-0.5550Q0.1160-0.5500 0.1125-0.5465Q0.1090-0.5430 0.1040-0.5430L0.0330-0.5430Q0.0280-0.5430 0.0245-0.5465Q0.0210-0.5500 0.0210-0.5550L0.0220-0.6880Q0.0220-0.6930 0.0255-0.6965Q0.0290-0.7000 0.0340-0.7000L0.4130-0.7000Q0.4180-0.7000 0.4215-0.6965Q0.4250-0.6930 0.4250-0.6880L0.4250-0.6080Q0.4250-0.5990 0.4230-0.5930L0.2290-0.0100Q0.2260 0 0.2160 0"],"8":[0.484,"M0.4200-0.3090Q0.4430-0.2630 0.4430-0.2010Q0.4430-0.1460 0.4230-0.1030Q0.4000-0.0510 0.3535-0.0215Q0.3070 0.0080 0.2420 0.0080Q0.1800 0.0080 0.1320-0.0210Q0.0840-0.0500 0.0600-0.1030Q0.0410-0.1490 0.0410-0.2020Q0.0410-0.2580 0.0620-0.3070Q0.0800-0.3450 0.1130-0.3650Q0.1180-0.3680 0.1140-0.3720Q0.0850-0.3920 0.0680-0.4240Q0.0460-0.4640 0.0460-0.5190Q0.0460-0.5840 0.0770-0.6300Q0.1010-0.6690 0.1445-0.6905Q0.1880-0.7120 0.2420-0.7120Q0.2970-0.7120 0.3395-0.6910Q0.3820-0.6700 0.4070-0.6310Q0.4390-0.5810 0.4390-0.5190Q0.4390-0.4650 0.4150-0.4230Q0.3980-0.3930 0.3690-0.3730Q0.3650-0.3690 0.3690-0.3660Q0.4020-0.3460 0.4200-0.3090M0.1720-0.5670Q0.1600-0.5430 0.1600-0.5120Q0.1600-0.4770 0.1740-0.4520Q0.1840-0.4320 0.2015-0.4215Q0.2190-0.4110 0.2420-0.4110Q0.2900-0.4110 0.3120-0.4540Q0.3240-0.4780 0.3240-0.5130Q0.3240-0.5460 0.3120-0.5680Q0.3030-0.5880 0.2845-0.6000Q0.2660-0.6120 0.2410-0.6120Q0.2180-0.6120 0.2000-0.6005Q0.1820-0.5890 0.1720-0.5670M0.3140-0.1440Q0.3260-0.1710 0.3260-0.2100Q0.3260-0.2530 0.3140-0.2800Q0.2920-0.3280 0.2420-0.3280Q0.2170-0.3280 0.1985-0.3150Q0.1800-0.3020 0.1710-0.2790Q0.1590-0.2510 0.1590-0.2100Q0.1590-0.1710 0.1710-0.1440Q0.1800-0.1190 0.1985-0.1055Q0.2170-0.0920 0.2420-0.0920Q0.2670-0.0920 0.2855-0.1055Q0.3040-0.1190 0.3140-0.1440"],"9":[0.48,"M0.4160-0.5830L0.4180-0.5770Q0.4350-0.5380 0.4350-0.4850L0.4350-0.1700Q0.4350-0.0890 0.3810-0.0405Q0.3270 0.0080 0.2380 0.0080Q0.1540 0.0080 0.1010-0.0405Q0.0480-0.0890 0.0480-0.1680L0.0480-0.1910Q0.0480-0.1960 0.0515-0.1995Q0.0550-0.2030 0.0600-0.2030L0.1520-0.2030Q0.1570-0.2030 0.1605-0.1995Q0.1640-0.1960 0.1640-0.1910L0.1640-0.1780Q0.1640-0.1410 0.1850-0.1175Q0.2060-0.0940 0.2390-0.0940Q0.2740-0.0940 0.2965-0.1175Q0.3190-0.1410 0.3190-0.1800L0.3190-0.2880Q0.3190-0.2910 0.3170-0.2920Q0.3150-0.2930 0.3130-0.2910Q0.2770-0.2550 0.2190-0.2550Q0.1570-0.2550 0.1140-0.2875Q0.0710-0.3200 0.0530-0.3770Q0.0350-0.4210 0.0350-0.4810Q0.0350-0.5320 0.0470-0.5720Q0.0630-0.6370 0.1115-0.6720Q0.1600-0.7070 0.2340-0.7070Q0.3030-0.7070 0.3500-0.6750Q0.3970-0.6430 0.4160-0.5830M0.3080-0.4050Q0.3190-0.4370 0.3190-0.4800Q0.3190-0.5130 0.3110-0.5470Q0.3030-0.5760 0.2835-0.5915Q0.2640-0.6070 0.2360-0.6070Q0.1770-0.6070 0.1600-0.5450Q0.1520-0.5170 0.1520-0.4780Q0.1520-0.4340 0.1630-0.4040Q0.1830-0.3510 0.2360-0.3510Q0.2630-0.3510 0.2815-0.3650Q0.3000-0.3790 0.3080-0.4050"]};
+const PLAQUE_CODE_TOKEN = /#{3,}CODE#{3,}/;   // the placeholder text in a template; the quest's code goes here
+const PLAQUE_LINE_RE = /^\d{1,12}$/;
+const PLAQUE_QR = ["111111101100001111111","100000101011101000001","101110101011101011101","101110101101001011101","101110100011001011101","100000101111001000001","111111101010101111111","000000000011000000000","110011100011000101111","100001001100101010010","100101100110100101101","001111000010101010010","101101110100000110011","000000001111111101100","111111100000110000001","100000101100001110000","101110101100011100100","101110100101010101111","101110100100001001100","100000101101000011001","111111101110101111011"];   // the PIPQuest Explorer QR code, 21 x 21 modules (1 = dark)
+const plaqueTexts = {};   // quest id -> the text for its plaque, when it differs from the code (kept in the browser autosave only)
+let plaqueCfg = (() => { try { return { qr: "squares", x: null, y: null, layer: "", ...JSON.parse(localStorage.getItem("pdPlaque") || "{}") }; } catch (e) { return { qr: "squares", x: null, y: null, layer: "" }; } })();
+function savePlaqueCfg() { try { localStorage.setItem("pdPlaque", JSON.stringify(plaqueCfg)); } catch (e) { /* storage full: the layer is not kept */ } }
+function plaqueLines(q) { return (plaqueTexts[q.id] !== undefined ? plaqueTexts[q.id] : q.code || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
 function plaqueWhy(q) {
   if (!q) return "";
-  if (!q.code) return "Type the secret code to make a plaque";
-  if (!PLAQUE_CODE_RE.test(q.code.trim())) return "Plaques take number codes only, up to 12 digits, for now";
+  const lines = plaqueLines(q);
+  if (!lines.length) return "Type the secret code (or a plaque text) to make a plaque";
+  if (!lines.every((l) => PLAQUE_LINE_RE.test(l))) return "Plaques take numbers only, up to 12 digits per line, for now";
   return "";
 }
 function refreshPlaque() {
-  const b = $("f_plaque"), why = plaqueWhy(quests[selected]);
+  const b = $("f_plaque"), q = quests[selected], why = plaqueWhy(q);
   if (!b) return;
   b.disabled = !!why;
   $("f_plaqueWhy").textContent = why;
+  $("f_plaqueLayerOff").hidden = !plaqueCfg.layer;
+  $("f_plaqueScaleBox").hidden = !plaqueCfg.layer;
+  // the preview shows what is typed (as text when it is not digits, which cannot be engraved yet); the sample only while nothing is typed
+  const typed = plaqueLines(q), sample = typed.length ? typed : ["123456"];
+  try { const made = plaqueSvg(sample); showPlaquePreview(made.svg, made.zone); } catch (err) { $("f_plaquePreview").textContent = err.message; }
 }
-function plaqueSvg(q) {
-  const code = q.code.trim();
-  const W = PLAQUE_W, H = PLAQUE_H;
-  const R = W / 2;                 // the round end is a half circle of this radius
-  const sq = H - R;                // where the square part ends and the round end starts
-  const cx = W / 2;
-  // the code is the big line: as large as the width allows (about 0.6 em per character), at most 9 mm
-  const codeSize = Math.min(9, (W - 3) / (0.6 * code.length));
-  const codeY = 17.5 + codeSize * 0.35;   // roughly centred in the square part
-  const f = (n) => n.toFixed(2);
-  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<svg xmlns="http://www.w3.org/2000/svg" width="' + f(W) + 'mm" height="' + f(H) + 'mm" viewBox="0 0 ' + f(W) + ' ' + f(H) + '">\n' +
-    '  <path d="M 0 0 L ' + f(W) + ' 0 L ' + f(W) + ' ' + f(sq) + ' A ' + f(R) + ' ' + f(R) + ' 0 0 1 0 ' + f(sq) + ' Z" fill="none" stroke="#000" stroke-width="0.1"/>\n' +
-    '  <text x="' + f(cx) + '" y="' + f(codeY) + '" text-anchor="middle" font-family="Courier New, Courier, monospace" font-weight="bold" font-size="' + f(codeSize) + '" fill="#000">' + esc(code) + '</text>\n' +
-    '  <text x="' + f(cx) + '" y="' + f(sq - 3) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="2.6" fill="#000">' + esc(PLAQUE_PROMO) + '</text>\n' +
-    '</svg>\n';
+// The QR as drawn into the template's group id="qr": 150 units square, 21 modules of 7 (1 unit margin). Squares or dots (easier to engrave).
+const DOT_RADIUS = 3.6;   // units of the 150-unit QR: a module is 7 units wide
+const QR_SIZE_FACTOR = 1.2;
+const CODE_BG_MARGIN = 0.6;   // mm of white round the code (and the title square in the template)
+const QR_ZONE_TOP = 19.2;   // the QR stays below the title (its Q tail reaches about 19 mm in the example) and above the code: the GPS target is never covered
+function plaqueQrMarkup(style) {
+  // Dots for the data; the three corner squares stay square: phones do not find a QR code whose corners are dots.
+  const corner = (x, y) => (x < 7 && y < 7) || (x > 13 && y < 7) || (x < 7 && y > 13);
+  let d = "";
+  PLAQUE_QR.forEach((row, y) => [...row].forEach((v, x) => {
+    if (v !== "1") return;
+    if (style === "dots" && !corner(x, y)) {
+      const cx = 4.5 + 7 * x, cy = 4.5 + 7 * y, r = DOT_RADIUS;   // centred in its module; a radius above 3.5 lets neighbours touch
+      d += "M" + (cx - r) + " " + cy + "a" + r + " " + r + " 0 1 0 " + 2 * r + " 0a" + r + " " + r + " 0 1 0 " + -2 * r + " 0z";
+    } else d += "M" + (1 + 7 * x) + " " + (1 + 7 * y) + "h7v7h-7z";
+  }));
+  return '<path xmlns="http://www.w3.org/2000/svg" fill="#000" d="' + d + '"/>';
+}
+// A number code as outlines (PLAQUE_DIGITS), one or more lines, placed like the template's text: x, y (baseline of the first line)
+// and text-anchor, where y is the baseline of the LAST line (more lines grow upwards). One size for all lines: the widest line fits maxW
+// and the block fits maxH.
+const CODE_LINE = 1.15, CODE_CAP = 0.72;
+const codeEm = (line) => [...line].reduce((sum, d) => sum + PLAQUE_DIGITS[d][0], 0);
+// The size (mm) a number code is drawn at: the template's size at most, and the block fits the width and maxH.
+function codeScale(lines, size, maxW, maxH) {
+  return Math.min(size, maxW / Math.max(...lines.map(codeEm)), maxH / (CODE_CAP + (lines.length - 1) * CODE_LINE));
+}
+// The top (mm) of the drawn code: the first line's cap top, the lines grow upwards from the placeholder's baseline.
+function codeTopOf(t, lines, size, maxW, maxH) {
+  const s = codeScale(lines, size, maxW, maxH), y = parseFloat(t.getAttribute("y")) || 0;
+  return y - (CODE_CAP + (lines.length - 1) * CODE_LINE) * s;
+}
+// The size from the placeholder's style (mm, e.g. 7 pt = 2.469 mm in the example), else its font-size attribute.
+function codeFontSize(t) {
+  const st = /font-size:\s*([\d.]+)px/.exec(t.getAttribute("style") || "");
+  return st ? +st[1] : parseFloat(t.getAttribute("font-size")) || 4;
+}
+// The QR's placement from its transform: the template's matrix(...) or translate(...) scale(...).
+function qrPlacement(transform) {
+  const m = /matrix\(\s*([\d.]+)[ ,]+[\d.]+[ ,]+[\d.]+[ ,]+[\d.]+[ ,]+([-\d.]+)[ ,]+([-\d.]+)\s*\)/.exec(transform);
+  if (m) return { sc: +m[1], x: +m[2], y: +m[3] };
+  const t = /translate\(\s*([-\d.]+)[ ,]+([-\d.]+)\s*\)/.exec(transform), k = /scale\(\s*([\d.]+)/.exec(transform);
+  return { sc: k ? +k[1] : 0, x: t ? +t[1] : 0, y: t ? +t[2] : 0 };
+}
+function codeOutlines(doc, t, lines, size, maxW, maxH) {
+  const ns = "http://www.w3.org/2000/svg";
+  const em = codeEm, LINE = CODE_LINE, CAP = CODE_CAP;
+  const s = codeScale(lines, size, maxW, maxH);
+  const x = parseFloat(t.getAttribute("x")) || 0, y = parseFloat(t.getAttribute("y")) || 0, anchor = t.getAttribute("text-anchor");
+  const g = doc.createElementNS(ns, "g");
+  g.setAttribute("id", t.getAttribute("id") || "code");
+  g.setAttribute("fill", t.getAttribute("fill") || "#000");
+  lines.forEach((line, i) => {
+    const width = em(line) * s, row = doc.createElementNS(ns, "g");
+    row.setAttribute("transform", "translate(" + (x - (anchor === "middle" ? width / 2 : anchor === "end" ? width : 0)).toFixed(3) + " " + (y - (lines.length - 1 - i) * LINE * s).toFixed(3) + ") scale(" + s.toFixed(4) + ")");
+    let at = 0;
+    [...line].forEach((d) => {
+      const path = doc.createElementNS(ns, "path");
+      path.setAttribute("transform", "translate(" + at.toFixed(4) + " 0)");
+      path.setAttribute("d", PLAQUE_DIGITS[d][1]);
+      row.appendChild(path);
+      at += PLAQUE_DIGITS[d][0];
+    });
+    g.appendChild(row);
+  });
+  return g;
+}
+// A PNG or JPG picked as the user's layer, wrapped in a small SVG at its own size (the layer code scales it to the tag).
+// Pictures are shrunk to at most 1200 px and kept in the browser's storage, so a big photo is refused rather than lost.
+async function pictureLayerSvg(file, isJpeg) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => no(new Error("the picture could not be read"));
+      i.src = url;
+    });
+    const k = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+    const W = Math.max(1, Math.round(img.naturalWidth * k)), H = Math.max(1, Math.round(img.naturalHeight * k));
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    canvas.getContext("2d").drawImage(img, 0, 0, W, H);
+    const data = isJpeg ? canvas.toDataURL("image/jpeg", 0.9) : canvas.toDataURL("image/png");
+    if (data.length > 2500000) throw new Error("the picture is too big to keep: use a smaller or simpler one");
+    return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' + W + '" height="' + H +
+      '" viewBox="0 0 ' + W + ' ' + H + '"><image width="' + W + '" height="' + H + '" preserveAspectRatio="xMidYMid meet" xlink:href="' + data + '"/></svg>';
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+// The plaque: the template SVG with the code written in, the QR drawn in its group (squares or dots, where the user dragged it) and the
+// user's own SVG layer (if any) between the design and the QR. The QR is always the top layer and always there: a template without it is refused.
+function plaqueSvg(lines, template = PLAQUE_EXAMPLE_SVG, cfg = plaqueCfg) {
+  const ns = "http://www.w3.org/2000/svg";
+  const doc = new DOMParser().parseFromString(template, "image/svg+xml");
+  const svg = doc.documentElement;
+  if (doc.getElementsByTagName("parsererror").length || svg.localName !== "svg") throw new Error("the plaque template is not a valid SVG");
+  const qr = doc.getElementById("qr");
+  if (!qr) throw new Error('the plaque template has no QR code (a group with id="qr")');
+  const holders = Array.prototype.filter.call(doc.getElementsByTagName("text"), (t) => PLAQUE_CODE_TOKEN.test(t.textContent));
+  if (!holders.length) throw new Error("the plaque template has no ###CODE### text");
+  const vb = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+  if (vb.length !== 4 || vb.some((n) => !isFinite(n))) throw new Error("the plaque template needs a viewBox");
+  const [vx, vy, w, h] = vb, margin = 2;   // mm kept free at both sides of the tag
+  const codeTops = [];
+  holders.forEach((t) => {
+    const size = codeFontSize(t);   // the size in the template is the largest (7 pt in the example)
+    const y = parseFloat(t.getAttribute("y")) || 0;
+    if (t.textContent.replace(PLAQUE_CODE_TOKEN, "").trim() === "" && lines.every((l) => /^\d+$/.test(l))) {
+      const maxH = parseFloat(t.getAttribute("data-height")) || 8;
+      const top = codeTopOf(t, lines, size, w - 2 * margin, maxH);
+      codeTops.push(top);
+      // a white square behind the drawn code (above the user's layer, below the code), sized to the code with a margin
+      const sc2 = codeScale(lines, size, w - 2 * margin, maxH), wide = Math.max(...lines.map(codeEm)) * sc2;
+      const cx0 = parseFloat(t.getAttribute("x")) || 0, anchor = t.getAttribute("text-anchor");
+      const left = cx0 - (anchor === "middle" ? wide / 2 : anchor === "end" ? wide : 0);
+      // full width of the tag inside its outline, from just above the code down to the bottom edge
+      const bgL = vx + 0.15, bgR = vx + w - 0.15;
+      // the template may have the square (id code-bg, so it shows in Inkscape); the editor sets its size to the drawn code
+      let bg = doc.getElementById("code-bg");
+      if (!bg) {
+        bg = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
+        bg.setAttribute("id", "code-bg"); bg.setAttribute("fill", "#ffffff");
+        t.parentNode.insertBefore(bg, t);
+      }
+      bg.setAttribute("x", bgL.toFixed(3)); bg.setAttribute("y", (top - CODE_BG_MARGIN).toFixed(3));
+      bg.setAttribute("width", (bgR - bgL).toFixed(3)); bg.setAttribute("height", (vy + h - 0.15 - (top - CODE_BG_MARGIN)).toFixed(3));
+      t.parentNode.replaceChild(codeOutlines(doc, t, lines, size, w - 2 * margin, maxH), t);
+    } else {   // other text around the placeholder: stay text
+      t.textContent = t.textContent.replace(PLAQUE_CODE_TOKEN, lines.join(" "));
+      t.setAttribute("font-size", String(Math.min(size, +((w - 2 * margin) / (0.6 * t.textContent.length)).toFixed(2))));
+      codeTops.push(y - size);
+    }
+  });
+  // the QR: drawn here, so the squares/dots choice works with any template; moved to where the user dragged it
+  const tpl = qrPlacement(qr.getAttribute("transform") || ""), sc = (tpl.sc || 9 / 150) * QR_SIZE_FACTOR, side = 150 * sc;
+  const tr = [0, tpl.x, tpl.y];
+  const qx = Math.max(vx, Math.min(vx + w - side, cfg.x === null || cfg.x === undefined ? +tr[1] : cfg.x));
+  // the QR stays in the zone between the title and the code (the code grows upwards, so its top is the placeholder's y less its height)
+  const codeTop = Math.min(...codeTops);
+  // the zone starts under the title's white square (template id="title-bg"), or at the fixed top when the template has none
+  const titleBg = doc.getElementById("title-bg");
+  const zoneTop = titleBg ? (parseFloat(titleBg.getAttribute("y")) || 0) + (parseFloat(titleBg.getAttribute("height")) || 0) + 0.2 : QR_ZONE_TOP;
+  const zone = { top: zoneTop, bottom: codeTop - 1 - side };
+  const qy = Math.max(zone.top, Math.min(zone.bottom, cfg.y === null || cfg.y === undefined ? +tr[2] : cfg.y));
+  while (qr.firstChild) qr.removeChild(qr.firstChild);
+  qr.appendChild(doc.importNode(new DOMParser().parseFromString("<svg xmlns=\"" + ns + "\">" + plaqueQrMarkup(cfg.qr) + "</svg>", "image/svg+xml").documentElement.firstChild, true));
+  qr.setAttribute("transform", "translate(" + qx.toFixed(3) + " " + qy.toFixed(3) + ") scale(" + sc + ")");
+  if (cfg.layer) {   // the user's SVG, scaled to the tag, below the QR
+    const lay = new DOMParser().parseFromString(cfg.layer, "image/svg+xml").documentElement;
+    if (lay && lay.localName === "svg" && !lay.getElementsByTagName("parsererror").length) {
+      const layer = doc.importNode(lay, true);
+      Array.prototype.slice.call(layer.querySelectorAll("#qr, script, foreignObject")).forEach((n) => n.parentNode.removeChild(n));
+      layer.setAttribute("id", "userLayer");
+      // the layer's offset (set by dragging it in the preview), kept inside a tag-sized move
+      const lx = Math.max(-w, Math.min(w, Number(cfg.lx) || 0)), ly = Math.max(-h, Math.min(h, Number(cfg.ly) || 0));
+      // the size slider: the layer grows or shrinks around the middle of the tag
+      const ls = Math.max(0.1, Math.min(4, Number(cfg.ls) || 1));
+      layer.setAttribute("x", vx + lx + (w - w * ls) / 2); layer.setAttribute("y", vy + ly + (h - h * ls) / 2); layer.setAttribute("width", w * ls); layer.setAttribute("height", h * ls);
+      if (!layer.getAttribute("viewBox") && parseFloat(lay.getAttribute("width")) && parseFloat(lay.getAttribute("height"))) layer.setAttribute("viewBox", "0 0 " + parseFloat(lay.getAttribute("width")) + " " + parseFloat(lay.getAttribute("height")));
+      // behind the template's design (target, title, code), so those stay readable; the QR is still on top
+      const design = doc.getElementById("target-bg") || doc.getElementById("title-bg") || doc.getElementById("target") || svg.querySelector("#title-pipquest, #code");
+      if (design && design.parentNode === svg) svg.insertBefore(layer, design); else svg.appendChild(layer);
+    }
+  }
+  svg.appendChild(qr);   // the QR is the top layer
+  return { svg: '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(svg) + "\n", w: +parseFloat(svg.getAttribute("width") || w), h: +parseFloat(svg.getAttribute("height") || h), zone };
+}
+// The preview in the form: the plaque as it will be made. The QR can be dragged; its place is kept for the next plaques.
+// The preview is drawn with the pointer: a tap there must not leave a text field focused (the iPad keeps its keyboard up).
+function dropFocus() { const a = document.activeElement; if (a && a !== document.body && typeof a.blur === "function") a.blur(); }
+function showPlaquePreview(svgText, zone) {
+  const box = $("f_plaquePreview");
+  box.innerHTML = svgText.replace(/^<\?xml[^>]*\?>\s*/, "");
+  const svg = box.querySelector("svg"), qr = svg && svg.querySelector("#qr");
+  if (!qr) return;
+  svg.removeAttribute("width"); svg.removeAttribute("height");
+  svg.style.cssText = "height:300px;width:auto;max-width:100%;background:#fff;border:1px solid #999;touch-action:none;display:block";
+  qr.style.cursor = "move";
+  // a white square under the QR, so the whole code (not only its dots) can be grabbed; preview only, not in the saved plaque
+  const grip = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  // 12 units (about 0.85 mm) of margin round the code, inside the white square
+  grip.setAttribute("x", -12); grip.setAttribute("y", -12); grip.setAttribute("width", 174); grip.setAttribute("height", 174);
+  grip.setAttribute("fill", "#fff");
+  qr.insertBefore(grip, qr.firstChild);
+  const vb = svg.viewBox.baseVal, T = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)/.exec(qr.getAttribute("transform"));
+  if (!T) return;
+  const sc = +T[3], side = 150 * sc;
+  let drag = null;
+  const at = (e) => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
+  // the user's layer: a transparent square over it (preview only) moves it; the QR stays on top
+  const layerEl = svg.querySelector("#userLayer");
+  if (layerEl) {
+    const hit = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    hit.setAttribute("x", vb.x); hit.setAttribute("y", vb.y); hit.setAttribute("width", vb.width); hit.setAttribute("height", vb.height);
+    hit.setAttribute("fill", "#000"); hit.setAttribute("fill-opacity", "0"); hit.setAttribute("pointer-events", "all");
+    hit.style.cursor = "move";
+    layerEl.parentNode.insertBefore(hit, qr);
+    let ld = null;
+    const place = (lx, ly) => {
+      plaqueCfg.lx = lx; plaqueCfg.ly = ly;
+      layerEl.setAttribute("x", vb.x + lx); layerEl.setAttribute("y", vb.y + ly);
+      hit.setAttribute("x", vb.x + lx); hit.setAttribute("y", vb.y + ly);
+    };
+    hit.onpointerdown = (e) => { dropFocus(); const m = at(e); ld = { mx: m.x, my: m.y, lx: Number(plaqueCfg.lx) || 0, ly: Number(plaqueCfg.ly) || 0 }; hit.setPointerCapture(e.pointerId); e.preventDefault(); };
+    hit.onpointermove = (e) => {
+      if (!ld) return;
+      const m = at(e);
+      place(Math.max(-vb.width, Math.min(vb.width, ld.lx + m.x - ld.mx)), Math.max(-vb.height, Math.min(vb.height, ld.ly + m.y - ld.my)));
+    };
+    hit.onpointerup = hit.onpointercancel = () => { if (!ld) return; ld = null; savePlaqueCfg(); refreshPlaque(); };
+  }
+  qr.onpointerdown = (e) => { dropFocus(); const m = at(e); drag = { dx: m.x - +T[1], dy: m.y - +T[2] }; qr.setPointerCapture(e.pointerId); e.preventDefault(); };
+  qr.onpointermove = (e) => {
+    if (!drag) return;
+    const m = at(e);
+    plaqueCfg.x = Math.max(vb.x, Math.min(vb.x + vb.width - side, m.x - drag.dx));
+    plaqueCfg.y = Math.max(zone.top, Math.min(zone.bottom, m.y - drag.dy));
+    qr.setAttribute("transform", "translate(" + plaqueCfg.x.toFixed(3) + " " + plaqueCfg.y.toFixed(3) + ") scale(" + sc + ")");
+  };
+  qr.onpointerup = qr.onpointercancel = () => { if (!drag) return; drag = null; savePlaqueCfg(); refreshPlaque(); };
 }
 
 // Shows the editor (the form, if hidden) and puts the cursor in the title of the selected quest.
@@ -2846,7 +4222,11 @@ async function fetchCallsign() {
   phoneCallsign = (me.callsign || "").trim();
   phoneFeatures = Array.isArray(me.features) ? me.features : [];   // e.g. "gates" (docs/entry-gates.md)
   phonePid = (me.pid || "").trim();
-  try { phoneFp = String((await (await phoneFetch("/api/signing-key")).json()).fp || "").toLowerCase(); } catch (e) { phoneFp = ""; }   // an older phone has no key endpoint
+  try {
+    const k = await (await phoneFetch("/api/signing-key")).json();
+    phoneFp = String(k.fp || "").toLowerCase();
+    registerAuthor({ fp: phoneFp, pid: k.pid || phonePid, key: k.key, name: k.name || phoneCallsign });
+  } catch (e) { phoneFp = ""; }   // an older phone has no key endpoint
   localStorage.setItem("pdPlayer", JSON.stringify({ name: phoneCallsign, pid: phonePid }));
   renderPlayer();
   if (!phoneCallsign) return;
@@ -2855,6 +4235,60 @@ async function fetchCallsign() {
   refreshAll();
 }
 // The player in the top right corner: callsign, and the player ID below it (the last one seen, kept when offline).
+// ---- author registry: the authors this editor has met, by the fingerprint of their signing key (the identity) ----
+// Filled whenever the phone answers /api/signing-key. Public data only (never a private key). A phone that got the identity by a move
+// has the same fingerprint, so its entry stays and only lastPhone / lastSeen change; another fingerprint is another author.
+// Role "test" (a tester's second identity) can only be set in developer mode (click AUTHOR five times).
+const AUTHORS_KEY = "pdAuthors";
+function authorRegistry() { try { const r = JSON.parse(localStorage.getItem(AUTHORS_KEY) || "{}"); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; } catch (e) { return {}; } }
+function saveAuthorRegistry(r) { try { localStorage.setItem(AUTHORS_KEY, JSON.stringify(r)); } catch (e) { /* storage full */ } }
+function phoneLabel() { try { return PHONE_APP ? new URL(phoneBase()).host : location.host; } catch (e) { return ""; } }
+function registerAuthor(a) {
+  const fp = String(a.fp || "").toLowerCase();
+  if (!fp) return;
+  const r = authorRegistry(), now = new Date().toISOString(), old = r[fp];
+  r[fp] = { role: "main", label: "", firstSeen: now, ...old, fp, pid: a.pid || (old && old.pid) || "", key: a.key || (old && old.key) || "", name: a.name || (old && old.name) || "", lastSeen: now, lastPhone: phoneLabel() };
+  saveAuthorRegistry(r);
+  renderAuthorReg();
+}
+// Who a pack's author is: the registry entry of its author.fp (label or name), else the name written in the pack.
+function authorOf(fp, fallback) { const e = fp ? authorRegistry()[String(fp).toLowerCase()] : null; return e ? (e.label || e.name || fallback || "") : fallback || ""; }
+function devAuthors() { return localStorage.getItem("pdDevAuthors") === "1"; }
+var authorTaps = 0;
+function renderAuthorReg() {
+  const box = $("authorReg");
+  if (!box) return;
+  const r = authorRegistry(), list = Object.values(r).sort((a, b) => String(b.lastSeen).localeCompare(String(a.lastSeen)));
+  const dev = devAuthors(), active = (() => { try { return phoneFp; } catch (e) { return ""; } })();   // phoneFp is not set up yet on the first render
+  if (list.length < 2 && !dev) { box.innerHTML = ""; return; }   // players see one author, nothing more
+  box.innerHTML = '<div class="muted" style="margin-top:4px">AUTHORS ON THIS EDITOR' + (dev ? " (DEVELOPER)" : "") + "</div>" + list.map((e) =>
+    '<div class="muted" style="font-size:12px">' + (e.fp === active ? "&#9679; " : "") + esc(e.label || e.name || "(no name)") + " " + esc(e.fp.slice(0, 8)) +
+    (e.role === "test" ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "") + " " + esc(e.lastPhone || "") +
+    (dev ? ' <button type="button" data-ar="role" data-fp="' + esc(e.fp) + '">' + (e.role === "test" ? "main" : "test") + '</button><button type="button" data-ar="label" data-fp="' + esc(e.fp) + '">label</button>' : "") +
+    ' <button type="button" data-ar="forget" data-fp="' + esc(e.fp) + '" title="Forget this author here. Packs are not deleted.">forget</button></div>').join("") +
+    '<div><button type="button" id="authorsExport">Export</button><button type="button" id="authorsImport">Import</button><input type="file" id="authorsFile" accept=".json,application/json" hidden></div>';
+  box.querySelectorAll("button[data-ar]").forEach((b) => b.onclick = async () => {
+    const reg2 = authorRegistry(), e = reg2[b.dataset.fp];
+    if (!e) return;
+    if (b.dataset.ar === "role") e.role = e.role === "test" ? "main" : "test";
+    else if (b.dataset.ar === "label") { const v = await askText("Label for " + (e.name || e.fp.slice(0, 8)), e.label || ""); if (v === null) return; e.label = v.trim(); }
+    else delete reg2[b.dataset.fp];
+    saveAuthorRegistry(reg2); renderAuthorReg(); renderPackState();
+  });
+  $("authorsExport").onclick = () => { saveFile("pipquest-authors.json", JSON.stringify(Object.values(authorRegistry()).map(({ fp, pid, key, name, role, label, firstSeen, lastSeen, lastPhone }) => ({ fp, pid, key, name, role, label, firstSeen, lastSeen, lastPhone })), null, 2)); setStatus("Authors exported (public data only)."); };
+  $("authorsImport").onclick = () => $("authorsFile").click();
+  $("authorsFile").onchange = async (ev) => {
+    const f = ev.target.files[0]; ev.target.value = "";
+    if (!f) return;
+    try {
+      const incoming = JSON.parse(await f.text()), reg2 = authorRegistry();
+      if (!Array.isArray(incoming)) throw new Error("not a list");
+      let n = 0;
+      incoming.forEach((e) => { const fp = String(e && e.fp || "").toLowerCase(); if (!/^[0-9a-f]{64}$/.test(fp)) return; reg2[fp] = { role: "main", label: "", ...reg2[fp], fp, pid: String(e.pid || ""), key: String(e.key || ""), name: String(e.name || ""), lastSeen: String(e.lastSeen || ""), firstSeen: String(e.firstSeen || ""), lastPhone: String(e.lastPhone || "") }; if (e.role === "test" && devAuthors()) reg2[fp].role = "test"; n++; });
+      saveAuthorRegistry(reg2); renderAuthorReg(); renderPackState(); setStatus("Imported " + n + " author(s).");
+    } catch (err) { setStatus("Not an authors file: " + err.message); }
+  };
+}
 function renderPlayer() {
   if (actAs) {   // a test identity for this session
     $("playerInfo").innerHTML = '<div class="plabel" style="color:var(--warn,#b26a00)">AUTHOR (TEST IDENTITY)</div>' +
@@ -2864,9 +4298,18 @@ function renderPlayer() {
     return;
   }
   const p = JSON.parse(localStorage.getItem("pdPlayer") || "null");
-  $("playerInfo").innerHTML = '<div class="plabel">AUTHOR</div>' + (p && p.name
+  let badge = "";
+  try { const me = authorRegistry()[phoneFp]; if (me && me.role === "test") badge = ' <b style="color:var(--warn,#b26a00)">TEST</b>'; } catch (e) { /* the phone state is not set up yet */ }
+  $("playerInfo").innerHTML = '<div class="plabel" id="authorLabel">AUTHOR' + badge + '</div>' + (p && p.name
     ? '<div class="pname">' + esc(p.name) + '</div><div class="pid">' + esc(p.pid) + "</div>"
     : '<div class="muted">from the phone, once connected</div>');
+  $("authorLabel").onclick = () => {   // developer mode for testers: five clicks
+    authorTaps = (authorTaps + 1) % 5;
+    if (authorTaps) return;
+    localStorage.setItem("pdDevAuthors", devAuthors() ? "0" : "1");
+    renderAuthorReg(); setStatus("Developer author mode " + (devAuthors() ? "on: authors can be marked as test." : "off."));
+  };
+  renderAuthorReg();
 }
 
 // One check of the phone: updates the chip, and refreshes the pack list when the connection comes back.
@@ -3462,7 +4905,11 @@ function renderPackState() {
     : (isRealSig() ? "SIGNED" + by + (v === "UNCHECKED" ? " (not checked in this browser)" : "") + ": locked." : "SIGNED (DEV, the phone cannot sign yet): locked.");
   const qs = packMeta.qs;
   const qtext = !qs || !qs.signed ? "" : qs.bad ? " Quests: " + qs.bad + " of " + qs.signed + " signatures DO NOT verify." : " Quests: " + qs.signed + "/" + qs.total + " signed" + (qs.signed < qs.total ? " (the rest sit in sealed gates or are unsigned)" : "") + ", verified.";
-  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext;
+  // identity is the key: a phone with another fingerprint is another author (a new phone that got the identity by a move has the same one)
+  const foreign = isRealSig() && !!phoneFp && !actAs && !!packMeta.fp && packMeta.fp.toLowerCase() !== phoneFp;
+  const otherKey = foreign ? " This pack belongs to " + (authorOf(packMeta.fp, packMeta.authorName) || "another author") + " (" + packMeta.fp.slice(0, 8) + "). Connect that phone, or save a copy as " + (phoneCallsign || "you") + "." : "";
+  $("packCopyAsMe").hidden = !foreign;
+  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext + otherKey;
   $("packUpgrade").hidden = !legacyKind();
   $("packTesting").checked = !!packMeta.testing;
   $("packTesting").disabled = isLocked();
@@ -3481,6 +4928,27 @@ function legacyKind() {
   if (quests.some((q) => !q.authorId)) return "noid";
   // the player's own quests with an author ID that is not the phone's current public ID (the old private PID)
   return phonePid && !actAs && quests.some((q) => isMineQuest(q) && q.authorId !== phonePid) ? "oldid" : "";
+}
+// A pack that belongs to another author: an explicit, unsigned copy under the connected identity. The original stays as it is.
+// The phone keys quests, storylines and gates by ID only (an equal ID is "already known" or replaces the original), so the copy gets
+// NEW IDs for all three, and the gates' and quests' references are rewritten with them. A sealed gate is sealed again with its new content.
+function copyPackAsMe() {
+  if (!phoneFp || !phoneCallsign) { setStatus("Connect to the phone first."); return; }
+  if (gates.some((g) => !gateReadable(g))) { setStatus("This pack has a gate this editor cannot read: it cannot be copied safely."); return; }
+  const ids = new Map();
+  const fresh = (old, make) => { if (!ids.has(old)) ids.set(old, make()); return ids.get(old); };
+  const taken = () => new Set([...quests.map((q) => q.id), ...Object.values(projectPacks).flatMap((p) => p.quests.map((q) => q.id))]);
+  const used = taken(), unique = () => { let id; do id = newId(); while (used.has(id)); used.add(id); return id; };
+  let name = (packName || "pack") + " (" + phoneCallsign + ")", n = 2;
+  while (packNamesAll().includes(name)) name = (packName || "pack") + " (" + phoneCallsign + " " + n++ + ")";
+  const cq = JSON.parse(JSON.stringify(quests)), cn = {}, cg = JSON.parse(JSON.stringify(gates));
+  cq.forEach((q) => { q.id = fresh(q.id, unique); if (isStoryId(q.chainId)) q.chainId = fresh(q.chainId, newStorylineId); });
+  Object.keys(storyNames).forEach((id) => { cn[ids.get(id) || id] = storyNames[id]; });
+  cg.forEach((g) => { g.id = fresh(g.id, newGateId); g.opens = g.opens.map((o) => ids.get(o) || o); g.seal = null; });
+  cq.forEach((q) => { q.author = phoneCallsign; q.authorId = phonePid; q.secretHash = ""; q.code = ""; if (q.ext) delete q.ext.questSig; });
+  projectPacks[name] = { quests: cq, storyNames: cn, synced: null, saved: null, savedStories: {}, notes: packNotes, meta: { ...defaultMeta(), testing: !!packMeta.testing }, gates: cg };
+  switchPack(name);
+  setStatus("Saved a copy as " + name + ": unsigned, authored by " + phoneCallsign + ", with new quest, storyline and gate IDs. The original is untouched. A secret code is bound to the quest ID: type each code again.");
 }
 async function upgradePack() {
   if (!legacyKind()) return;
@@ -3510,6 +4978,7 @@ function markPublishNeedsPhone() {
 // Each checkmark does its action, then the row shows the real state (a refused action unticks again).
 const afterCheck = (action) => Promise.resolve().then(action).then(renderPackState);   // runs the action, then shows the new state
 $("packUpgrade").onclick = () => afterCheck(upgradePack);
+$("packCopyAsMe").onclick = copyPackAsMe;
 $("packTesting").onchange = (e) => afterCheck(() => setTesting(e.target.checked));
 $("packSigned").onchange = (e) => afterCheck(() => (e.target.checked ? signPack() : unlockPack()));
 $("packPublished").onchange = (e) => afterCheck(() => (e.target.checked ? publishPack() : unpublishPack()));
