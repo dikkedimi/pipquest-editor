@@ -2148,7 +2148,8 @@ function installPack(name, qs, names, notes = null, meta = null, gatesIn = []) {
 }
 async function loadPackObject(pack, label) {
   const loaded = packFromPackObject(pack, label);
-  loaded.meta.verify = await verifyPack(pack);   // checked on the pack as it came: the editor rebuilds its own copy afterwards
+  loaded.meta.verify = await verifyPack(pack);
+  loaded.meta.qs = await verifyQuestSigs(pack);   // checked on the pack as it came: the editor rebuilds its own copy afterwards
   installPack(loaded.name, loaded.quests, loaded.storyNames, loaded.notes, loaded.meta, loaded.gates);
   return loaded.quests.length;
 }
@@ -3176,6 +3177,8 @@ function phonePrintOf(pack, name) { const l = packFromPackObject(pack, name); re
 function notePhoneSeen(name, phonePrint) { phoneSeen[name] = { phone: phonePrint, editor: editorPrint(name) }; }
 // Quests of a phone pack that are not this player's (by player ID; quests from before player IDs: by callsign).
 function foreignQuests(pack) {
+  // a pack signed with this phone's key is the player's own, whatever player ID its quests carry (old packs: the private PID)
+  if (!actAs && phoneFp && String(pack.author?.fp || "").toLowerCase() === phoneFp) return [];
   return (pack.quests || []).filter((q) => !(q.authorId ? q.authorId === mePid() : (!!meName() && String(q.author || "").trim() === meName())));
 }
 // On connect: which of the project's packs changed on the phone since this editor last synced or loaded them.
@@ -3335,21 +3338,50 @@ function sortKeys(v) { return Array.isArray(v) ? v.map(sortKeys) : v && typeof v
 // The bytes that are signed: the whole pack except its signature, keys sorted. The published flag is signed too
 // (the phone's PackVerify removes only "sig"), so publishing and unpublishing sign the pack again.
 function signedBytes(pack) { const { sig, ...rest } = pack; return JSON.stringify(sortKeys(rest)); }
+// ---- quest signatures (docs/pack-quest-signing.md): the author's key signs every quest of a published pack, so any phone can relay it ----
+// The wire object of a quest: the entry as it sits in the pack (without questSig) plus the pack label, published, and the author's key.
+const questWire = (entry, label, key, fp) => { const { questSig, ...rest } = entry; return { ...rest, pack: label, published: true, authorKey: key, authorFp: fp }; };
+const questBytes = (wire) => JSON.stringify(sortKeys(wire));
+function stripQuestSigs() {
+  quests.forEach((q) => { if (q.ext && "questSig" in q.ext) { const { questSig, ...rest } = q.ext; if (Object.keys(rest).length) q.ext = rest; else delete q.ext; } });
+}
+// Checks every questSig of a pack against the author's key. { total, signed, bad } (null when nothing can be checked).
+async function verifyQuestSigs(pack) {
+  const entries = Array.isArray(pack.quests) ? pack.quests : [];
+  const out = { total: entries.length, signed: 0, bad: 0 };
+  const subtle = window.crypto && window.crypto.subtle, a = pack.author;
+  for (const e of entries) {
+    if (typeof e.questSig !== "string") continue;
+    out.signed++;
+    try {
+      if (!subtle || !a || !a.key || !a.fp || pack.published !== true) throw new Error("no key");
+      const key = await subtle.importKey("spki", b64Bytes(a.key), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      const ok = await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, b64Bytes(e.questSig), new TextEncoder().encode(questBytes(questWire(e, pack.name, a.key, a.fp))));
+      if (!ok) out.bad++;
+    } catch (err) { out.bad++; }
+  }
+  return out;
+}
 const isLocked = () => !!packMeta.sig;
-// The author is the phone's player: same PID and, when both fingerprints are known, the same key (identity is pid + fp).
-const isAuthor = () => !!packMeta.authorId && packMeta.authorId === phonePid && (!packMeta.fp || !phoneFp || packMeta.fp === phoneFp);
+// The author is the phone's player. The KEY decides: the pack's author.fp equals the phone's fingerprint. Only when a
+// fingerprint is missing does the player ID decide (the phone now sends its PUBLIC ID; older packs carry the private one).
+const isAuthor = () => (packMeta.fp && phoneFp ? packMeta.fp.toLowerCase() === phoneFp : !!packMeta.authorId && packMeta.authorId === phonePid);
 const isRealSig = () => !!packMeta.sig && !packMeta.sig.startsWith("dev:");
 // An edit after signing clears the signature: the pack is no longer the one that was signed.
 function checkSignature() {
   if (!packMeta.sig) return;
   if (packMeta.signedContent === null) { packMeta.signedContent = packSnapshot(); return; }   // just loaded: this is the signed content
   if (packSnapshot() === packMeta.signedContent) return;
-  packMeta = { ...packMeta, sig: "", published: false, signedContent: null, verify: "UNSIGNED" };
+  packMeta = { ...packMeta, sig: "", published: false, signedContent: null, verify: "UNSIGNED", qs: null };
+  stripQuestSigs();   // an unpublished pack carries no quest signatures
   setStatus("Edited after signing: the signature is cleared. Sign the pack again when it is ready.");
 }
 async function signPack(published = false) {
   if (packMeta.testing) { setStatus("A testing pack cannot be signed. Uncheck Testing first."); return; }
   if (!phonePid) { setStatus("Connect to the phone first: its PID is the author identity."); return; }
+  // the player ID in quests and author is the PUBLIC ID (a quest's authorId travels to every phone); old private IDs are rewritten
+  if (!actAs) quests.forEach((q) => { if (isMineQuest(q) && q.authorId !== phonePid) q.authorId = phonePid; });
+  stripQuestSigs();   // quest signatures are made fresh, after the entries are final
   let pack;
   try { await ensureSeals(); pack = buildPack(true); } catch (err) { setStatus("Cannot sign yet: " + err.message); return; }
   if (published) pack.published = true; else delete pack.published;   // the flag is inside the signed bytes
@@ -3360,6 +3392,20 @@ async function signPack(published = false) {
     const k = await (await phoneFetch("/api/signing-key")).json();
     key = k.key; fp = k.fp;
     pack.author.key = key; pack.author.fp = fp;
+    if (published) {   // every quest first, then the pack signature (it covers every questSig)
+      try {
+        for (const e of pack.quests) {
+          const r = await (await phoneFetch("/api/sign-quest", { method: "POST", headers: { "Content-Type": "text/plain" }, body: questBytes(questWire(e, pack.name, key, fp)) })).json();
+          e.questSig = r.sig;
+          const q = quests.find((x) => x.id === e.id);
+          if (q) q.ext = { ...(q.ext || {}), questSig: r.sig };
+        }
+      } catch (err) {
+        if (!/\(404\)/.test(err.message)) { stripQuestSigs(); setStatus("Signing the quests failed: " + err.message + " (nothing was signed)."); return; }
+        pack.quests.forEach((e) => delete e.questSig); stripQuestSigs();
+        note += " The phone is too old to sign quests: they stay on this phone and cannot travel (update the phone app).";
+      }
+    }
     sig = (await (await phoneFetch("/api/sign", { method: "POST", headers: { "Content-Type": "text/plain" }, body: signedBytes(pack) })).json()).sig;
   } catch (err) {
     if (err.network || err.needPin || err.locked || !/\(404\)/.test(err.message)) { setStatus("Signing failed: " + err.message); return; }
@@ -3368,9 +3414,10 @@ async function signPack(published = false) {
     sig = "dev:" + sha256Hex(signedBytes(pack));
     note = " DEV signature: the phone cannot sign yet, so this pack cannot be published.";
   }
-  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, key, fp, published: !!published && !!key, testing: false, signedContent: packSnapshot(), verify: key ? "VERIFIED" : "DEV" };
+  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, key, fp, published: !!published && !!key, testing: false, signedContent: packSnapshot(), verify: key ? "VERIFIED" : "DEV", qs: null };
+  if (key && published) { packMeta.qs = await verifyQuestSigs(pack); if (packMeta.qs.bad) note += " WARNING: " + packMeta.qs.bad + " quest signature(s) do not verify."; }
   refreshAll();
-  setStatus((published ? "Published and signed again as " : "Signed as ") + phoneCallsign + " (locked)." + note);
+  setStatus((published ? "Published and signed again as " : "Signed as ") + phoneCallsign + " (locked)." + (packMeta.qs && packMeta.qs.signed ? " " + packMeta.qs.signed + " quest(s) signed." : "") + note);
 }
 // The published flag is signed, so publishing and unpublishing sign the pack again with the phone.
 async function publishPack() {
@@ -3387,6 +3434,7 @@ function unlockPack() {
   if (!isAuthor()) { setStatus("Only the author can unlock this pack."); return; }
   if (!confirm("Unlock the pack? The signature is cleared, and the pack can change until it is signed again.")) return;
   packMeta = { ...defaultMeta(), testing: packMeta.testing };
+  stripQuestSigs();   // unsign: the quest signatures go with the pack signature and the published flag
   refreshAll();
   setStatus("Unlocked. Sign the pack again when it is ready.");
 }
@@ -3408,7 +3456,9 @@ function renderPackState() {
   const signed = !packMeta.sig ? "UNSIGNED: editable."
     : v === "MODIFIED" ? "MODIFIED" + by + ": the signature does not match this pack (changed after signing, or a wrong signature). Do not trust it."
     : (isRealSig() ? "SIGNED" + by + (v === "UNCHECKED" ? " (not checked in this browser)" : "") + ": locked." : "SIGNED (DEV, the phone cannot sign yet): locked.");
-  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.");
+  const qs = packMeta.qs;
+  const qtext = !qs || !qs.signed ? "" : qs.bad ? " Quests: " + qs.bad + " of " + qs.signed + " signatures DO NOT verify." : " Quests: " + qs.signed + "/" + qs.total + " signed" + (qs.signed < qs.total ? " (the rest sit in sealed gates or are unsigned)" : "") + ", verified.";
+  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext;
   $("packUpgrade").hidden = !legacyKind();
   $("packTesting").checked = !!packMeta.testing;
   $("packTesting").disabled = isLocked();

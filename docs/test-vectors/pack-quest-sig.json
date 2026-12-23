@@ -1,0 +1,52 @@
+{
+  "about": "Test vector for per-quest signatures (editor, 2026-12-23). The key is a throwaway test key. Verify: SHA-256 of authorKey (DER) = authorFp; each questSig (raw 64-byte r||s, base64) verifies over questWireBytes[i]; pack.sig verifies over packSignedBytes. A quest's wire = entry without questSig + pack (= pack.name) + published:true + authorKey + authorFp, JSON.stringify of recursively key-sorted, no whitespace, UTF-8. packSignedBytes = the pack without sig, same rules (it includes every questSig).",
+  "pack": {
+    "pack": 1,
+    "name": "Vector Pack",
+    "quests": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "title": "Test quest one",
+        "description": "Ünïcode ✓ and \"quotes\"",
+        "author": "TestAuthor",
+        "authorId": "PID-81017B16",
+        "lat": 52.1,
+        "lng": 5.12,
+        "difficulty": 2,
+        "terrain": 1,
+        "secretHash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "bonusXp": 10,
+        "faction": "unknown-key-kept",
+        "questSig": "7AYejJ6ISNr5ej84zW5EUeYdsFmn8EhOmXrzehGLRP91miG0dklIz8SpfvoBON+oWkDWU1kpDJegW/3qQeQWog=="
+      },
+      {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "title": "Test quest two",
+        "description": "",
+        "author": "TestAuthor",
+        "authorId": "PID-81017B16",
+        "lat": 52,
+        "lng": 5,
+        "difficulty": 1,
+        "terrain": 3,
+        "secretHash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "fixAccuracy": 25,
+        "questSig": "yCh4i874beRePokdK6URNEb4G1u1XkSorHAtgmHKlMqHcQTDCZDav9MwXty8OemIhXomWQzSNzOhIWSjKlT6aQ=="
+      }
+    ],
+    "storylines": [],
+    "author": {
+      "name": "TestAuthor",
+      "pid": "PID-81017B16",
+      "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGemiTJg+J3MMt/6vECo7jCvzqGAQWjO2DG6B1N0lO86+Sni1vSnadLhhuQ6E6Vdd0ZI7ogD+jTIyMEEcy2P20g==",
+      "fp": "81017b16d4b05d2f50e4f4e113de8b813f1052bca616ade115ae2495a8010fc3"
+    },
+    "published": true,
+    "sig": "kbSegKZ4nBmykeigBkSdwy6qoIYbSmsm780PrTV34htyQCcmy4l4U5yXF8Dr1nmFwOoRqDwGyZFIsRghDqq3Wg=="
+  },
+  "questWireBytes": [
+    "{\"author\":\"TestAuthor\",\"authorFp\":\"81017b16d4b05d2f50e4f4e113de8b813f1052bca616ade115ae2495a8010fc3\",\"authorId\":\"PID-81017B16\",\"authorKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGemiTJg+J3MMt/6vECo7jCvzqGAQWjO2DG6B1N0lO86+Sni1vSnadLhhuQ6E6Vdd0ZI7ogD+jTIyMEEcy2P20g==\",\"bonusXp\":10,\"description\":\"Ünïcode ✓ and \\\"quotes\\\"\",\"difficulty\":2,\"faction\":\"unknown-key-kept\",\"id\":\"11111111-1111-4111-8111-111111111111\",\"lat\":52.1,\"lng\":5.12,\"pack\":\"Vector Pack\",\"published\":true,\"secretHash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"terrain\":1,\"title\":\"Test quest one\"}",
+    "{\"author\":\"TestAuthor\",\"authorFp\":\"81017b16d4b05d2f50e4f4e113de8b813f1052bca616ade115ae2495a8010fc3\",\"authorId\":\"PID-81017B16\",\"authorKey\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGemiTJg+J3MMt/6vECo7jCvzqGAQWjO2DG6B1N0lO86+Sni1vSnadLhhuQ6E6Vdd0ZI7ogD+jTIyMEEcy2P20g==\",\"description\":\"\",\"difficulty\":1,\"fixAccuracy\":25,\"id\":\"22222222-2222-4222-8222-222222222222\",\"lat\":52,\"lng\":5,\"pack\":\"Vector Pack\",\"published\":true,\"secretHash\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"terrain\":3,\"title\":\"Test quest two\"}"
+  ],
+  "packSignedBytes": "{\"author\":{\"fp\":\"81017b16d4b05d2f50e4f4e113de8b813f1052bca616ade115ae2495a8010fc3\",\"key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGemiTJg+J3MMt/6vECo7jCvzqGAQWjO2DG6B1N0lO86+Sni1vSnadLhhuQ6E6Vdd0ZI7ogD+jTIyMEEcy2P20g==\",\"name\":\"TestAuthor\",\"pid\":\"PID-81017B16\"},\"name\":\"Vector Pack\",\"pack\":1,\"published\":true,\"quests\":[{\"author\":\"TestAuthor\",\"authorId\":\"PID-81017B16\",\"bonusXp\":10,\"description\":\"Ünïcode ✓ and \\\"quotes\\\"\",\"difficulty\":2,\"faction\":\"unknown-key-kept\",\"id\":\"11111111-1111-4111-8111-111111111111\",\"lat\":52.1,\"lng\":5.12,\"questSig\":\"7AYejJ6ISNr5ej84zW5EUeYdsFmn8EhOmXrzehGLRP91miG0dklIz8SpfvoBON+oWkDWU1kpDJegW/3qQeQWog==\",\"secretHash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"terrain\":1,\"title\":\"Test quest one\"},{\"author\":\"TestAuthor\",\"authorId\":\"PID-81017B16\",\"description\":\"\",\"difficulty\":1,\"fixAccuracy\":25,\"id\":\"22222222-2222-4222-8222-222222222222\",\"lat\":52,\"lng\":5,\"questSig\":\"yCh4i874beRePokdK6URNEb4G1u1XkSorHAtgmHKlMqHcQTDCZDav9MwXty8OemIhXomWQzSNzOhIWSjKlT6aQ==\",\"secretHash\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"terrain\":3,\"title\":\"Test quest two\"}],\"storylines\":[]}"
+}
