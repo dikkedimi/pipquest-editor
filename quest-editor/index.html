@@ -4909,7 +4909,9 @@ function renderPackState() {
   const foreign = isRealSig() && !!phoneFp && !actAs && !!packMeta.fp && packMeta.fp.toLowerCase() !== phoneFp;
   const otherKey = foreign ? " This pack belongs to " + (authorOf(packMeta.fp, packMeta.authorName) || "another author") + " (" + packMeta.fp.slice(0, 8) + "). Connect that phone, or save a copy as " + (phoneCallsign || "you") + "." : "";
   $("packCopyAsMe").hidden = !foreign;
-  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext + otherKey;
+  const testAuthor = !!packMeta.fp && (authorRegistry()[String(packMeta.fp).toLowerCase()] || {}).role === "test";   // a tester's second identity
+  $("pbCounts").innerHTML = esc($("pbCounts").textContent) + (testAuthor ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "");
+  el.textContent = (testAuthor ? "TEST AUTHOR. " : "") + (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext + otherKey;
   $("packUpgrade").hidden = !legacyKind();
   $("packTesting").checked = !!packMeta.testing;
   $("packTesting").disabled = isLocked();
