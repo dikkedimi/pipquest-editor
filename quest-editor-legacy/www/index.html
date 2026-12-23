@@ -603,6 +603,7 @@ window.addEventListener("unhandledrejection", function(e) {
   </div>
   <div class="bar" id="storyPanel">
     <div class="group storyHead"><button type="button" class="foldBtn" onclick="toggleFold('storyPanel')" title="Show or hide the storyline">&#9662;</button><span class="muted">STORYLINE</span><select id="phoneStory" title="Storylines in this pack"></select></div>
+    <div class="group"><select id="factionFilter" title="Show only the quests of one faction" hidden></select></div>
     <div id="storyCurrent" class="muted" style="width:100%"></div>
     <div class="grid2">
       <button id="f_newsto" type="button">New</button>
@@ -1481,7 +1482,63 @@ $("placeGo").onclick = () => {
 $("place").onkeydown = (e) => {
   if (e.key === "Enter") $("placeGo").click();
 };
+const FACTIONS_KEY = "pdFactions";
+function factionNames() {
+  try {
+    const r = JSON.parse(localStorage.getItem(FACTIONS_KEY) || "{}");
+    return r && typeof r === "object" && !Array.isArray(r) ? r : {};
+  } catch (e) {
+    return {};
+  }
+}
+function saveFactionName(id, name) {
+  const r = factionNames();
+  r[id] = name;
+  try {
+    localStorage.setItem(FACTIONS_KEY, JSON.stringify(r));
+  } catch (e) {
+  }
+}
+function factionOf(q) {
+  return q && q.ext && typeof q.ext.faction === "string" ? q.ext.faction : "";
+}
+function factionLabel(id) {
+  const n = factionNames()[id];
+  return n ? n + " (" + id + ")" : id;
+}
+function knownFactions() {
+  const ids = new Set(Object.keys(factionNames()));
+  quests.forEach((q) => {
+    if (factionOf(q)) ids.add(factionOf(q));
+  });
+  return [...ids].sort();
+}
+function factionOptions(sel) {
+  return '<option value="">Everyone</option>' + knownFactions().map((id) => '<option value="'.concat(esc(id), '"').concat(id === sel ? " selected" : "", ">").concat(esc(factionLabel(id)), "</option>")).join("") + '<option value="__new">New faction ID...</option>';
+}
+function setQuestFaction(q, id) {
+  const ext = { ...q.ext || {} };
+  if (id) ext.faction = id;
+  else delete ext.faction;
+  delete ext.questSig;
+  if (Object.keys(ext).length) q.ext = ext;
+  else delete q.ext;
+}
+function passesFactionFilter(q) {
+  return !factionFilter || (factionFilter === "__none" ? !factionOf(q) : factionOf(q) === factionFilter);
+}
+let factionFilter = "";
+function renderFactionFilter() {
+  const el = $("factionFilter");
+  if (!el) return;
+  const ids = knownFactions();
+  if (factionFilter && factionFilter !== "__none" && !ids.includes(factionFilter)) factionFilter = "";
+  el.hidden = !ids.length;
+  el.innerHTML = '<option value="">All factions</option><option value="__none">For everyone</option>' + ids.map((id) => '<option value="'.concat(esc(id), '">').concat(esc(factionLabel(id)), "</option>")).join("");
+  el.value = factionFilter;
+}
 function renderList() {
+  renderFactionFilter();
   const chip = (g, warn) => '<span class="gateChip'.concat(warn ? " warn" : "", '" data-chip="').concat(esc(g.id), '" title="Entry gate: ').concat(esc(g.name || g.id), '. Tap to open the gate.">&#128274; ').concat(esc(g.name || "(unnamed gate)"), "</span>");
   const laneOf = (g) => g ? ' lane" style="--lane:'.concat(laneColor(g)) : "";
   const row = (q, i) => {
@@ -1489,16 +1546,16 @@ function renderList() {
     const byStory = !!g && isStoryId(q.chainId) && g.opens.includes(q.chainId);
     const showChip = !!g && !byStory;
     const grip = isStoryId(q.chainId) ? '<span class="grip" data-grip="'.concat(i, '" title="Drag to change the order">&#8942;&#8942;</span>') : "";
-    return '<div class="'.concat(i === selected ? "sel" : "").concat(isStoryId(q.chainId) ? " inStory" : "").concat(laneOf(g), '" data-i="').concat(i, '">').concat(grip).concat(i === selected ? '<span class="muted">This quest: </span>' : "").concat(esc(q.title || "(untitled)")).concat(showChip ? chip(g, isStoryId(q.chainId)) : "", '\n     <div class="muted">').concat(esc(q.id)).concat(q.chainId ? " \xB7 " + esc(q.chainId) + " " + esc(q.chainIndex) : "", "</div></div>");
+    return '<div class="'.concat(i === selected ? "sel" : "").concat(isStoryId(q.chainId) ? " inStory" : "").concat(laneOf(g), '" data-i="').concat(i, '">').concat(grip).concat(i === selected ? '<span class="muted">This quest: </span>' : "").concat(esc(q.title || "(untitled)")).concat(showChip ? chip(g, isStoryId(q.chainId)) : "").concat(factionOf(q) ? '<span class="gateChip" title="Only members of '.concat(esc(factionLabel(factionOf(q))), ' see this quest">').concat(esc(factionNames()[factionOf(q)] || factionOf(q)), "</span>") : "", '\n     <div class="muted">').concat(esc(q.id)).concat(q.chainId ? " \xB7 " + esc(q.chainId) + " " + esc(q.chainIndex) : "", "</div></div>");
   };
   const shown = $("phoneStory").value;
   let html = "";
   if (isStoryId(shown)) {
     const sg = gates.find((g) => gateReadable(g) && g.opens.includes(shown));
     html += '<div class="storyHead'.concat(laneOf(sg), '">').concat(esc(storyNames[shown] || shown), ' <span class="muted">').concat(esc(shown), "</span>").concat(sg ? chip(sg, false) : "", "</div>");
-    html += storylineQuests(shown).map((q) => row(q, quests.indexOf(q))).join("");
+    html += storylineQuests(shown).filter(passesFactionFilter).map((q) => row(q, quests.indexOf(q))).join("");
   } else {
-    const loose = quests.map((q, i) => [q, i]).filter(([q]) => !isStoryId(q.chainId));
+    const loose = quests.map((q, i) => [q, i]).filter(([q]) => !isStoryId(q.chainId) && passesFactionFilter(q));
     if (loose.length) html += '<div class="storyHead">NO STORYLINE</div>' + loose.map(([q, i]) => row(q, i)).join("");
   }
   if (gates.length) {
@@ -2013,7 +2070,7 @@ function renderForm() {
   const probs = problems(q);
   const formTab = localStorage.getItem("pdFormTab") === "availability" ? "availability" : "completion";
   const halfSteps = (sel) => [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map((v) => '<option value="'.concat(v, '" ').concat(Number(sel) === v ? "selected" : "", ">").concat(v, "</option>")).join("");
-  $("form").innerHTML = '\n    <div class="topBox">\n      <div class="pair">\n        <div><select id="f_chain" title="Storyline (optional)">'.concat(storylineOptions(q.chainId), "</select></div>\n        <div>").concat(field("Ch.", "f_step", q.chainIndex, "number", 'min="1"'), '</div>\n      </div>\n      <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="').concat(esc(q.lat), '">\n        <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="').concat(esc(q.lng), '"></div>\n    </div>\n    <div class="msg ').concat(probs.length ? "err" : "ok", '">').concat(msgHtml(q), '</div>\n    <div class="fcol">\n      <div class="descHead"><label for="f_desc">Description</label></div>\n      <textarea id="f_desc" rows="10">').concat(esc(q.description), '</textarea>\n      <div class="authorRow">\n        <div><label for="f_diff">Difficulty</label><select id="f_diff">').concat(halfSteps(q.difficulty), '</select></div>\n        <div><label for="f_terr">Terrain</label><select id="f_terr">').concat(halfSteps(q.terrain), '</select></div>\n        <div class="authorBox"><label for="f_author">Author</label><input id="f_author" type="text" value="').concat(esc(q.author), '"></div>\n      </div>\n      <div class="drawers">\n      <div class="tabBar">\n        <button type="button" class="tabBtn').concat(formTab === "completion" ? " on" : "", '" data-tab="completion" onclick="setFormTab(\'completion\')">Completion</button>\n        <button type="button" class="tabBtn').concat(formTab === "availability" ? " on" : "", '" data-tab="availability" onclick="setFormTab(\'availability\')">Availability (optional)</button>\n      </div>\n      <div class="winBox tabPanel" data-tab="completion" style="').concat(formTab === "completion" ? "" : "display:none", '">\n      <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ').concat(gateOf(q).geo ? "checked" : "", ' style="width:auto"> Geo checkpoint: be at the spot</label>\n      <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ').concat(gateOf(q).code ? "checked" : "", ' style="width:auto"> Secret code: type the code there</label>\n      <div id="f_codeBox" style="').concat(gateOf(q).code ? "" : "display:none", '">\n      <label for="f_code">Secret code</label>\n      <input id="f_code" type="text" value="').concat(esc(q.code), '" placeholder="').concat(q.secretHash ? "hash set (type to change)" : "type the code", '" autocomplete="off">\n      <div class="muted">Hashed in this browser. Only the hash goes into the pack. ').concat(q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : "", '</div>\n      <label for="f_plaqueText" style="margin-top:6px">Plaque text (the code; more lines are possible)</label>\n      <textarea id="f_plaqueText" rows="2" placeholder="numbers, one line or more" autocomplete="off">').concat(esc(plaqueTexts[q.id] !== void 0 ? plaqueTexts[q.id] : q.code), '</textarea>\n      <div class="plaqueRow" style="margin-top:4px"><label>QR <select id="f_plaqueQr"><option value="squares"').concat(plaqueCfg.qr === "squares" ? " selected" : "", '>squares</option><option value="dots"').concat(plaqueCfg.qr === "dots" ? " selected" : "", '>dots (easier to engrave)</option></select></label>\n        <button id="f_plaqueLayer" type="button">Add my layer (SVG, PNG or JPG)</button><button id="f_plaqueLayerOff" type="button" hidden>Remove layer</button>\n        <label id="f_plaqueScaleBox" hidden>Layer size <input id="f_plaqueScale" type="range" min="10" max="400" step="5" value="').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '" style="width:140px;vertical-align:middle"> <span id="f_plaqueScaleVal">').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '%</span></label><input id="f_plaqueFile" type="file" accept=".svg,image/svg+xml,.png,.jpg,.jpeg,image/png,image/jpeg" hidden></div>\n      <div id="f_plaquePreview" style="margin-top:4px"></div>\n      <div class="muted">Drag the QR code in the preview to where it suits your design. It is always on top and on every plaque. Your own SVG layer goes under it.</div>\n      <div class="plaqueRow" style="margin-top:4px"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>\n      </div>\n\n      ').concat(field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"'), "\n      ").concat(questGateHtml(q), "\n      ").concat(questRewardHtml(q), '\n      </div>\n      <div class="winBox tabPanel" data-tab="availability" style="').concat(formTab === "availability" ? "" : "display:none", '">\n').concat(availabilityHtml(q), '\n      </div>\n    </div>\n      <label for="f_research">Quest Research Notes (Markdown)</label>\n      <textarea id="f_research" rows="2" placeholder="Sources, hints and clues. Markdown.">').concat(esc(q.researchNotes || ""), '</textarea>\n      <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>\n\n\n      <div class="moveBox">\n      <label for="f_moveTo">Move to pack</label>\n      ').concat(otherPacks.length ? '<select id="f_moveTo">'.concat(otherPacks.map((n) => '<option value="'.concat(esc(n), '">').concat(esc(n || "(untitled)"), "</option>")).join(""), '</select>\n      <button id="f_move" type="button" ').concat(moveWhy || !otherPacks.length ? "disabled" : "", ">Move quest</button>") : '<span class="muted">Start another pack (New pack) to move quests.</span>', "\n      ").concat(moveWhy ? '<div class="muted">'.concat(esc(moveWhy), "</div>") : "", '\n      </div>\n\n      <p><button id="f_delete" type="button">Delete quest</button></p>\n    </div>\n');
+  $("form").innerHTML = '\n    <div class="topBox">\n      <div class="pair">\n        <div><select id="f_chain" title="Storyline (optional)">'.concat(storylineOptions(q.chainId), "</select></div>\n        <div>").concat(field("Ch.", "f_step", q.chainIndex, "number", 'min="1"'), '</div>\n      </div>\n      <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="').concat(esc(q.lat), '">\n        <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="').concat(esc(q.lng), '"></div>\n    </div>\n    <div class="msg ').concat(probs.length ? "err" : "ok", '">').concat(msgHtml(q), '</div>\n    <div class="fcol">\n      <div class="descHead"><label for="f_desc">Description</label></div>\n      <textarea id="f_desc" rows="10">').concat(esc(q.description), '</textarea>\n      <div class="authorRow">\n        <div><label for="f_diff">Difficulty</label><select id="f_diff">').concat(halfSteps(q.difficulty), '</select></div>\n        <div><label for="f_terr">Terrain</label><select id="f_terr">').concat(halfSteps(q.terrain), '</select></div>\n        <div class="authorBox"><label for="f_author">Author</label><input id="f_author" type="text" value="').concat(esc(q.author), '"></div>\n      </div>\n      <div class="drawers">\n      <div class="tabBar">\n        <button type="button" class="tabBtn').concat(formTab === "completion" ? " on" : "", '" data-tab="completion" onclick="setFormTab(\'completion\')">Completion</button>\n        <button type="button" class="tabBtn').concat(formTab === "availability" ? " on" : "", '" data-tab="availability" onclick="setFormTab(\'availability\')">Availability (optional)</button>\n      </div>\n      <div class="winBox tabPanel" data-tab="completion" style="').concat(formTab === "completion" ? "" : "display:none", '">\n      <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ').concat(gateOf(q).geo ? "checked" : "", ' style="width:auto"> Geo checkpoint: be at the spot</label>\n      <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ').concat(gateOf(q).code ? "checked" : "", ' style="width:auto"> Secret code: type the code there</label>\n      <div id="f_codeBox" style="').concat(gateOf(q).code ? "" : "display:none", '">\n      <label for="f_code">Secret code</label>\n      <input id="f_code" type="text" value="').concat(esc(q.code), '" placeholder="').concat(q.secretHash ? "hash set (type to change)" : "type the code", '" autocomplete="off">\n      <div class="muted">Hashed in this browser. Only the hash goes into the pack. ').concat(q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : "", '</div>\n      <label for="f_plaqueText" style="margin-top:6px">Plaque text (the code; more lines are possible)</label>\n      <textarea id="f_plaqueText" rows="2" placeholder="numbers, one line or more" autocomplete="off">').concat(esc(plaqueTexts[q.id] !== void 0 ? plaqueTexts[q.id] : q.code), '</textarea>\n      <div class="plaqueRow" style="margin-top:4px"><label>QR <select id="f_plaqueQr"><option value="squares"').concat(plaqueCfg.qr === "squares" ? " selected" : "", '>squares</option><option value="dots"').concat(plaqueCfg.qr === "dots" ? " selected" : "", '>dots (easier to engrave)</option></select></label>\n        <button id="f_plaqueLayer" type="button">Add my layer (SVG, PNG or JPG)</button><button id="f_plaqueLayerOff" type="button" hidden>Remove layer</button>\n        <label id="f_plaqueScaleBox" hidden>Layer size <input id="f_plaqueScale" type="range" min="10" max="400" step="5" value="').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '" style="width:140px;vertical-align:middle"> <span id="f_plaqueScaleVal">').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '%</span></label><input id="f_plaqueFile" type="file" accept=".svg,image/svg+xml,.png,.jpg,.jpeg,image/png,image/jpeg" hidden></div>\n      <div id="f_plaquePreview" style="margin-top:4px"></div>\n      <div class="muted">Drag the QR code in the preview to where it suits your design. It is always on top and on every plaque. Your own SVG layer goes under it.</div>\n      <div class="plaqueRow" style="margin-top:4px"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>\n      </div>\n\n      ').concat(field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"'), "\n      ").concat(questGateHtml(q), '\n      <label class="secTitle" for="f_faction">FACTION</label>\n      <select id="f_faction"').concat(isMineQuest(q) ? "" : " disabled", ">").concat(factionOptions(factionOf(q)), '</select>\n      <div class="muted">').concat(isMineQuest(q) ? "Shared with everyone, but only members of the faction see it. Not secret: it only filters. Needs a phone that supports factions." : "Only the author can change the faction.", "</div>\n      ").concat(questRewardHtml(q), '\n      </div>\n      <div class="winBox tabPanel" data-tab="availability" style="').concat(formTab === "availability" ? "" : "display:none", '">\n').concat(availabilityHtml(q), '\n      </div>\n    </div>\n      <label for="f_research">Quest Research Notes (Markdown)</label>\n      <textarea id="f_research" rows="2" placeholder="Sources, hints and clues. Markdown.">').concat(esc(q.researchNotes || ""), '</textarea>\n      <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>\n\n\n      <div class="moveBox">\n      <label for="f_moveTo">Move to pack</label>\n      ').concat(otherPacks.length ? '<select id="f_moveTo">'.concat(otherPacks.map((n) => '<option value="'.concat(esc(n), '">').concat(esc(n || "(untitled)"), "</option>")).join(""), '</select>\n      <button id="f_move" type="button" ').concat(moveWhy || !otherPacks.length ? "disabled" : "", ">Move quest</button>") : '<span class="muted">Start another pack (New pack) to move quests.</span>', "\n      ").concat(moveWhy ? '<div class="muted">'.concat(esc(moveWhy), "</div>") : "", '\n      </div>\n\n      <p><button id="f_delete" type="button">Delete quest</button></p>\n    </div>\n');
   bindForm();
 }
 function bindForm() {
@@ -2043,6 +2100,27 @@ function bindForm() {
     };
   });
   bind("f_acc", "fixAccuracy");
+  if ($("f_faction")) $("f_faction").onchange = async () => {
+    const cur = quests[selected], el = $("f_faction");
+    let id = el.value;
+    if (id === "__new") {
+      const v = await askText("Faction ID (FAC- and 8 characters 0-9 A-F, from the faction's invite)", "FAC-");
+      id = v === null ? factionOf(cur) : v.trim().toUpperCase();
+      if (v !== null && !FACTION_RE.test(id)) {
+        setStatus("That is not a faction ID: FAC- followed by 8 characters 0-9 or A-F.");
+        id = factionOf(cur);
+      } else if (v !== null) {
+        const n = await askText("A name for " + id + " (only shown here)", factionNames()[id] || "");
+        if (n !== null && n.trim()) saveFactionName(id, n.trim());
+      }
+    }
+    setQuestFaction(cur, id);
+    el.innerHTML = factionOptions(id);
+    el.value = id;
+    renderList();
+    refreshProblems();
+    renderPackState();
+  };
   bindQuestGateAndReward(q());
   const stepEl = $("f_step");
   if (stepEl) {
@@ -3514,11 +3592,12 @@ function renderAuthorReg() {
       return "";
     }
   })();
-  if (list.length < 2 && !dev) {
+  if (!list.length && !dev) {
     box.innerHTML = "";
     return;
   }
-  box.innerHTML = '<div class="muted" style="margin-top:4px">AUTHORS ON THIS EDITOR' + (dev ? " (DEVELOPER)" : "") + "</div>" + list.map((e) => '<div class="muted" style="font-size:12px">' + (e.fp === active ? "&#9679; " : "") + esc(e.label || e.name || "(no name)") + " " + esc(e.fp.slice(0, 8)) + (e.role === "test" ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "") + " " + esc(e.lastPhone || "") + (dev ? ' <button type="button" data-ar="role" data-fp="' + esc(e.fp) + '">' + (e.role === "test" ? "main" : "test") + '</button><button type="button" data-ar="label" data-fp="' + esc(e.fp) + '">label</button>' : "") + ' <button type="button" data-ar="forget" data-fp="' + esc(e.fp) + '" title="Forget this author here. Packs are not deleted.">forget</button></div>').join("") + '<div><button type="button" id="authorsExport">Export</button><button type="button" id="authorsImport">Import</button><input type="file" id="authorsFile" accept=".json,application/json" hidden></div>';
+  const help = '<div class="muted" style="font-size:11px;margin:2px 0">An author is the signing key, shown as its fingerprint. A new phone that got the identity by a move (backup or transfer) keeps the same fingerprint, so it is still you: nothing to do. A different fingerprint is a different author, even with the same callsign.</div>';
+  box.innerHTML = '<div class="muted" style="margin-top:4px">AUTHORS ON THIS EDITOR' + (dev ? " (DEVELOPER)" : "") + "</div>" + help + list.map((e) => '<div class="muted" style="font-size:12px">' + (e.fp === active ? "&#9679; " : "") + esc(e.label || e.name || "(no name)") + " " + esc(e.fp.slice(0, 8)) + (e.role === "test" ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "") + " " + esc(e.lastPhone || "") + (e.lastSeen ? ' <span title="last seen">' + esc(String(e.lastSeen).slice(0, 10)) + "</span>" : "") + (dev ? ' <button type="button" data-ar="role" data-fp="' + esc(e.fp) + '">' + (e.role === "test" ? "main" : "test") + '</button><button type="button" data-ar="label" data-fp="' + esc(e.fp) + '">label</button>' : "") + ' <button type="button" data-ar="forget" data-fp="' + esc(e.fp) + '" title="Forget this author here. Packs are not deleted.">forget</button></div>').join("") + '<div><button type="button" id="authorsExport">Export</button><button type="button" id="authorsImport">Import</button><input type="file" id="authorsFile" accept=".json,application/json" hidden></div>';
   box.querySelectorAll("button[data-ar]").forEach((b) => b.onclick = async () => {
     const reg2 = authorRegistry(), e = reg2[b.dataset.fp];
     if (!e) return;
@@ -4333,7 +4412,9 @@ function renderPackState() {
   const foreign = isRealSig() && !!phoneFp && !actAs && !!packMeta.fp && packMeta.fp.toLowerCase() !== phoneFp;
   const otherKey = foreign ? " This pack belongs to " + (authorOf(packMeta.fp, packMeta.authorName) || "another author") + " (" + packMeta.fp.slice(0, 8) + "). Connect that phone, or save a copy as " + (phoneCallsign || "you") + "." : "";
   $("packCopyAsMe").hidden = !foreign;
-  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext + otherKey;
+  const testAuthor = !!packMeta.fp && (authorRegistry()[String(packMeta.fp).toLowerCase()] || {}).role === "test";
+  $("pbCounts").innerHTML = esc($("pbCounts").textContent) + (testAuthor ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "");
+  el.textContent = (testAuthor ? "TEST AUTHOR. " : "") + (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext + otherKey;
   $("packUpgrade").hidden = true;
   $("packTesting").checked = !!packMeta.testing;
   $("packTesting").disabled = isLocked();
@@ -4476,6 +4557,9 @@ async function syncToPhone() {
       if (gates.length && !phoneFeatures.includes("gates")) {
         throw new Error('the pack "' + (name || "(untitled)") + "\" has entry gates, and this phone's PipDroid does not know them yet: update the phone app first");
       }
+      if (quests.some(factionOf) && !phoneFeatures.includes("factions")) {
+        throw new Error('the pack "' + (name || "(untitled)") + "\" has faction quests, and this phone's PipDroid does not know factions yet: update the phone app first");
+      }
       await ensureSeals();
       const pack = buildPack();
       (pack.gates || []).forEach((r) => {
@@ -4536,6 +4620,10 @@ function storySnapshot(id) {
     return null;
   }
 }
+$("factionFilter").onchange = () => {
+  factionFilter = $("factionFilter").value;
+  renderList();
+};
 $("phoneStory").onchange = () => {
   focusStory = $("phoneStory").value;
   refreshAll();
