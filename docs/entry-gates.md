@@ -147,3 +147,13 @@ Opening checks:
   per gate); while the pack is marked testing, rewards are shown but not kept.
 - `/api/me` lists `features: ["gates"]`; `/api/overview` leaves out quests behind closed gates; `/api/export`
   returns the pack's gates with their author copies.
+
+## Editor list: gate lane and the gate + storyline rule
+- In the quest list, everything a gate holds has a coloured lane on its left edge and a lock chip with the gate's name
+  (tap the chip to open the gate). A gated storyline shows the chip on its header and the lane on all its quests; a
+  gated single quest shows both on its own row. The ENTRY GATES rows say what each gate opens, by name.
+- A gate opens single quests or whole storylines, not both for the same quest. Putting a quest that a gate opens into a
+  storyline asks: let the gate open the whole storyline instead (OK), or keep the quest out of it (Cancel). If the
+  quest form still shows the conflict, its message box has a "Let the gate open the storyline" button.
+- Reordering a storyline: drag the grip (two dots columns) at the left of a row. An orange line shows where the row
+  lands; Esc cancels. Works with mouse and finger.

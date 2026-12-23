@@ -49,6 +49,15 @@
   #list .storyHead { font-weight: 600; padding: 8px 8px 2px; background: #f4f8f4; }
   #list div { padding: 6px 8px; cursor: pointer; border-bottom: 1px solid #eee; }
   #list div.sel { background: #e6f2e6; }
+  #list { position: relative; }
+  /* entry gate lane: a coloured bar on the left of everything a gate holds (its colour is --lane) */
+  #list div.lane, #list .storyHead.lane { border-left: 6px solid var(--lane, #888); }
+  #list .gateChip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 600; color: #fff; background: var(--lane, #888); cursor: pointer; vertical-align: middle; }
+  #list .gateChip.warn { outline: 2px solid #c62828; }
+  #list .grip { display: inline-block; width: 26px; margin: -6px 2px -6px -8px; padding: 6px 0; text-align: center; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; opacity: 0.55; letter-spacing: -2px; }
+  #list .grip:hover { opacity: 1; }
+  #list div.dragging { opacity: 0.4; }
+  #list .dropLine { position: absolute; left: 0; right: 0; height: 4px; margin-top: -2px; background: #e65100; border-radius: 2px; pointer-events: none; z-index: 2; box-shadow: 0 0 4px #e65100; }
   #main { flex: 1; display: flex; flex-direction: row; min-width: 0; }
   #right { width: 260px; flex: none; display: flex; flex-direction: column; border-left: 1px solid #ccc; }
   #splitter, #sideSplitter { width: 6px; flex: none; cursor: col-resize; background: #ddd; touch-action: none; }
@@ -218,6 +227,9 @@
   body.pipboy #list div { border-bottom-color: var(--fg-dim); color: var(--fg); }
   body.pipboy #list .storyHead { background: rgba(var(--glow), 0.07); color: var(--fg-mid); letter-spacing: 1px; padding: 10px 8px 4px; border-bottom: 1px solid var(--fg); }
   body.pipboy #list div.inStory { padding-left: 22px; }
+  body.pipboy #list div.lane, body.pipboy #list .storyHead.lane { border-left-color: var(--fg-mid); }
+  body.pipboy #list .gateChip { background: var(--fg-mid); color: var(--ink); }
+  body.pipboy #list .dropLine { background: var(--fg); box-shadow: 0 0 6px var(--fg); }
   body.pipboy #list div:hover { background: #00331a; }
   body.pipboy #list div.sel { background: var(--fg-mid); color: var(--ink); }
   body.pipboy input, body.pipboy select, body.pipboy textarea {
@@ -742,6 +754,39 @@ const currentGate = () => gates.find((g) => g.id === selectedGate) || null;
 function gateOfQuest(q) {
   return gates.find((g) => gateReadable(g) && (g.opens.includes(q.id) || (isStoryId(q.chainId) && g.opens.includes(q.chainId)))) || null;
 }
+// What a gate opens, in words (also the list's gate rows and the gate form).
+function openLabelOf(id) { return isStoryId(id) ? "Storyline: " + (storyNames[id] || id) : "Quest: " + (quests.find((q) => q.id === id)?.title || id); }
+const GATE_LANE_COLORS = ["#c0392b", "#2874a6", "#b9770e", "#6c3483", "#117a65", "#ad1457"];
+const laneColor = (g) => GATE_LANE_COLORS[Math.max(0, gates.indexOf(g)) % GATE_LANE_COLORS.length];
+// A quest that a gate opens by its own ID but that is also in a storyline: a gate opens quests or whole storylines.
+function questGateProblems(q) {
+  const g = gateOfQuest(q);
+  if (!g || !isStoryId(q.chainId) || !g.opens.includes(q.id)) return [];
+  return ["The gate \"" + (g.name || g.id) + "\" opens this quest by itself, but the quest is in the storyline \"" + (storyNames[q.chainId] || q.chainId) +
+    "\". A gate opens either single quests or whole storylines. Let the gate open the storyline (button below), or take the quest out of the storyline."];
+}
+// The message box of the quest form: the problems, and the fix for the gate/storyline conflict.
+function msgHtml(q) {
+  const probs = problems(q);
+  return probs.length ? probs.map(esc).join("<br>") + (questGateProblems(q).length ? '<br><button type="button" id="fixGateStory">Let the gate open the storyline</button>' : "") : "Ready to export.";
+}
+// The gate that opens this quest moves from the quest to its storyline.
+function gateOpensStoryInstead(q, g) {
+  g.opens = [...new Set(g.opens.map((id) => (id === q.id ? q.chainId : id)))];
+  g.seal = null;   // sealed again with its new content
+}
+// The gate of a quest's own ID, and every other gate, are looked at before the quest joins a storyline.
+// Returns false when the move must not happen.
+function allowGatedJoin(q, story) {
+  const g = gateOfQuest(q);
+  if (!g || !g.opens.includes(q.id) || !story) return true;
+  const other = gates.find((o) => o !== g && gateReadable(o) && o.opens.includes(story));
+  if (other) { setStatus("The storyline \"" + (storyNames[story] || story) + "\" is already opened by the gate \"" + (other.name || other.id) + "\", and this quest is opened by \"" + (g.name || g.id) + "\". Remove one of the two first."); return false; }
+  if (!confirm("The gate \"" + (g.name || g.id) + "\" opens this quest. Let it open the whole storyline \"" + (storyNames[story] || story) + "\" instead?\n\nOK: the gate moves to the storyline.\nCancel: the quest stays out of the storyline.")) return false;
+  g.opens = [...new Set(g.opens.map((id) => (id === q.id ? story : id)))];
+  g.seal = null;
+  return true;
+}
 // The gate a quest's walk starts from: a gated single quest, or checkpoint 1 of a gated storyline.
 function gateBefore(q) {
   const g = gateOfQuest(q);
@@ -878,12 +923,12 @@ function commitStep() {
   moveToStep(q, Number(el.value));
   refreshAll();
 }
-// Drag in the storyline list: the dragged quest is put in front of the quest it is dropped on; the storyline is
-// renumbered 1..N. Only quests of the same storyline can be dropped on each other.
-function moveInStory(dragged, target) {
+// Drag in the storyline list: the dragged quest is put at position `index` (0-based) of its storyline, which is then
+// renumbered 1..N.
+function moveInStoryTo(dragged, index) {
   const seq = storylineQuests(dragged.chainId);
   seq.splice(seq.indexOf(dragged), 1);
-  seq.splice(seq.indexOf(target), 0, dragged);
+  seq.splice(index, 0, dragged);
   seq.forEach((x, i) => { x.chainIndex = i + 1; });
   refreshAll();
 }
@@ -937,6 +982,7 @@ function problems(q) {
   if (q.chainId.trim() && !(Number(q.chainIndex) >= 1)) out.push("A storyline needs a checkpoint number of 1 or more");
   if (q.chainIndex !== "" && !q.chainId.trim()) out.push("A checkpoint number needs a storyline name");
   out.push(...rewardProblems(q));
+  out.push(...questGateProblems(q));
   // a faction ID is never fixed up: a typo must not turn a faction quest into a public one (phone docs, "Editor validation")
   if (q.ext && "faction" in q.ext && !FACTION_RE.test(String(q.ext.faction))) out.push("Faction must be FAC- followed by 8 uppercase hex characters, or removed");
   return out;
@@ -1208,42 +1254,103 @@ $("place").onkeydown = (e) => { if (e.key === "Enter") $("placeGo").click(); };
 // ---- list ----
 // Collection > storyline > quest: storylines are headers, their quests nested in step order, the rest last.
 function renderList() {
-  const row = (q, i) => `<div class="${i === selected ? "sel" : ""}${isStoryId(q.chainId) ? " inStory" : ""}" data-i="${i}">${i === selected ? '<span class="muted">This quest: </span>' : ""}${esc(q.title || "(untitled)")}
+  const chip = (g, warn) => `<span class="gateChip${warn ? " warn" : ""}" data-chip="${esc(g.id)}" title="Entry gate: ${esc(g.name || g.id)}. Tap to open the gate.">&#128274; ${esc(g.name || "(unnamed gate)")}</span>`;
+  const laneOf = (g) => (g ? ` lane" style="--lane:${laneColor(g)}` : "");
+  const row = (q, i) => {
+    const g = gateOfQuest(q);
+    const byStory = !!g && isStoryId(q.chainId) && g.opens.includes(q.chainId);   // the whole storyline is behind the gate
+    const showChip = !!g && !byStory;   // a gated single quest (or a conflict: opened by its own ID while in a storyline)
+    const grip = isStoryId(q.chainId) ? `<span class="grip" data-grip="${i}" title="Drag to change the order">&#8942;&#8942;</span>` : "";
+    return `<div class="${i === selected ? "sel" : ""}${isStoryId(q.chainId) ? " inStory" : ""}${laneOf(g)}" data-i="${i}">${grip}${i === selected ? '<span class="muted">This quest: </span>' : ""}${esc(q.title || "(untitled)")}${showChip ? chip(g, isStoryId(q.chainId)) : ""}
      <div class="muted">${esc(q.id)}${q.chainId ? " · " + esc(q.chainId) + " " + esc(q.chainIndex) : ""}</div></div>`;
+  };
   // Only the storyline chosen in the storyline panel (or the quests without one). Other storylines are not listed.
   const shown = $("phoneStory").value;
   let html = "";
   if (isStoryId(shown)) {
-    html += `<div class="storyHead">${esc(storyNames[shown] || shown)} <span class="muted">${esc(shown)}</span></div>`;
+    const sg = gates.find((g) => gateReadable(g) && g.opens.includes(shown));
+    html += `<div class="storyHead${laneOf(sg)}">${esc(storyNames[shown] || shown)} <span class="muted">${esc(shown)}</span>${sg ? chip(sg, false) : ""}</div>`;
     html += storylineQuests(shown).map((q) => row(q, quests.indexOf(q))).join("");
   } else {
     const loose = quests.map((q, i) => [q, i]).filter(([q]) => !isStoryId(q.chainId));
     if (loose.length) html += `<div class="storyHead">NO STORYLINE</div>` + loose.map(([q, i]) => row(q, i)).join("");
   }
   if (gates.length) {
-    html = `<div class="storyHead">ENTRY GATES</div>` + gates.map((g) => `<div class="${g.id === selectedGate ? "sel" : ""}" data-gate="${esc(g.id)}">` +
+    html = `<div class="storyHead">ENTRY GATES</div>` + gates.map((g) => `<div class="${g.id === selectedGate ? "sel" : ""}${laneOf(gateReadable(g) ? g : null)}" data-gate="${esc(g.id)}">` +
       `${esc(gateReadable(g) ? g.name || "(unnamed gate)" : "(sealed gate of another author)")}` +
-      `<div class="muted">${esc(g.id)}${g.sealed || !gateReadable(g) ? " · sealed" : ""}${gateReadable(g) ? " · opens " + g.opens.length : ""}</div></div>`).join("") + html;
+      `<div class="muted">${esc(g.id)}${g.sealed || !gateReadable(g) ? " · sealed" : ""}${gateReadable(g) ? " · opens: " + (g.opens.length ? esc(g.opens.map(openLabelOf).join(", ")) : "nothing yet") : ""}</div></div>`).join("") + html;
   }
   $("list").innerHTML = html || '<div class="muted" style="padding:8px">No quests yet. Use New quest or Import pack.</div>';
   $("list").querySelectorAll("div[data-gate]").forEach((el) => el.onclick = () => tapGate(el.dataset.gate));
-  let dragQ = null;   // the quest being dragged in the storyline list
-  $("list").querySelectorAll("div[data-i]").forEach((el) => {
-    const q = quests[Number(el.dataset.i)];
-    if (!q || !isStoryId(q.chainId)) return;
-    el.draggable = true;
-    el.ondragstart = (e) => { dragQ = q; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", q.id); };
-    el.ondragover = (e) => { if (dragQ && dragQ !== q && dragQ.chainId === q.chainId) e.preventDefault(); };
-    el.ondrop = (e) => {
-      e.preventDefault();
-      if (dragQ && dragQ !== q && dragQ.chainId === q.chainId) moveInStory(dragQ, q);
-      dragQ = null;
-    };
-    el.ondragend = () => { dragQ = null; };
+  $("list").querySelectorAll("[data-chip]").forEach((el) => el.onclick = (e) => { e.stopPropagation(); tapGate(el.dataset.chip); });
+  $("list").querySelectorAll("[data-grip]").forEach((el) => {
+    el.onclick = (e) => e.stopPropagation();   // the grip only drags: it never selects the row
+    el.onpointerdown = (e) => startRowDrag(e, quests[Number(el.dataset.grip)], el.closest("div[data-i]"));
   });
   // a tap selects, a double tap zooms the map in on the quest (tapQuest)
   $("list").querySelectorAll("div[data-i]").forEach((el) => el.onclick = () => tapQuest(Number(el.dataset.i), packName + "/" + el.dataset.i));
 }
+
+// ---- reordering a storyline: drag the grip of a row. An orange line shows where the row will land. Works with mouse,
+// pen and finger (pointer events). Esc, or letting go outside the list, cancels. ----
+function startRowDrag(e, q, rowEl) {
+  if (!q || !rowEl || (e.button !== undefined && e.button !== 0)) return;
+  e.preventDefault();
+  const list = $("list");
+  const rows = [...list.querySelectorAll("div[data-i]")].filter((el) => quests[Number(el.dataset.i)]?.chainId === q.chainId);
+  const from = rows.indexOf(rowEl);
+  const line = document.createElement("span");
+  line.className = "dropLine";
+  list.appendChild(line);
+  rowEl.classList.add("dragging");
+  let slot = from, lastY = e.clientY, inside = true;   // slot: 0..rows.length, the gap the row would drop into
+  const place = () => {
+    const rect = list.getBoundingClientRect();
+    inside = lastY >= rect.top - 40 && lastY <= rect.bottom + 40;
+    slot = rows.length;
+    for (let k = 0; k < rows.length; k++) { const r = rows[k].getBoundingClientRect(); if (lastY < r.top + r.height / 2) { slot = k; break; } }
+    const ref = slot < rows.length ? rows[slot] : rows[rows.length - 1];
+    line.style.top = (slot < rows.length ? ref.offsetTop : ref.offsetTop + ref.offsetHeight) + "px";
+    const to = slot > from ? slot - 1 : slot;   // the new position once the row is lifted out
+    line.style.display = inside ? "" : "none";
+    setStatus(!inside ? "Let go here to cancel." : to === from ? "Drop here: it stays at step " + (from + 1) + "." : "Drop here: step " + (to + 1) + " of " + rows.length + ".");
+  };
+  const scroller = setInterval(() => {   // scroll the list while the finger or mouse is near its top or bottom edge
+    const rect = list.getBoundingClientRect();
+    if (lastY < rect.top + 30) list.scrollTop -= 10; else if (lastY > rect.bottom - 30) list.scrollTop += 10; else return;
+    place();
+  }, 30);
+  const move = (ev) => { lastY = ev.clientY; place(); };
+  const finish = (commit) => {
+    clearInterval(scroller);
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", up);
+    document.removeEventListener("pointercancel", cancel);
+    document.removeEventListener("keydown", key);
+    line.remove();
+    rowEl.classList.remove("dragging");
+    const to = slot > from ? slot - 1 : slot;
+    if (commit && inside && to !== from) { moveInStoryTo(q, to); setStatus("Moved to step " + (to + 1) + "."); }
+    else setStatus(commit && inside ? "" : "Move cancelled.");
+  };
+  const up = () => finish(true), cancel = () => finish(false), key = (ev) => { if (ev.key === "Escape") finish(false); };
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", cancel);
+  document.addEventListener("keydown", key);
+  place();
+}
+// "Let the gate open the storyline" (in the quest form's message box).
+$("form").addEventListener("click", (e) => {
+  if (e.target.id !== "fixGateStory") return;
+  const q = quests[selected], g = q && gateOfQuest(q);
+  if (!q || !g || !isStoryId(q.chainId)) return;
+  const other = gates.find((o) => o !== g && gateReadable(o) && o.opens.includes(q.chainId));
+  if (other) { setStatus("The storyline is already opened by the gate \"" + (other.name || other.id) + "\". Remove one of the two gates first."); return; }
+  gateOpensStoryInstead(q, g);
+  refreshAll();
+  setStatus("The gate \"" + (g.name || g.id) + "\" now opens the storyline.");
+});
 
 // ---- markers ----
 // The map view: "all" = every storyline's quests and routes, "story" = the storyline shown in the panel (default),
@@ -1467,7 +1574,7 @@ function renderGateForm() {
   const taken = new Set(gates.filter(gateReadable).flatMap((x) => x.opens));
   const freeStories = storyIdsIn(quests).filter((id) => !taken.has(id));
   const freeQuests = loose.filter((q) => !taken.has(q.id));
-  const openLabel = (id) => (isStoryId(id) ? "Storyline: " + (storyNames[id] || id) : "Quest: " + (quests.find((q) => q.id === id)?.title || id));
+  const openLabel = openLabelOf;
   $("form").innerHTML = `
     <div class="topBox">
       <div class="pair"><div><span class="muted">ENTRY GATE${g.sealed ? " · SEALED" : ""}</span></div></div>
@@ -1702,7 +1809,7 @@ function renderForm() {
       <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="${esc(q.lat)}">
         <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="${esc(q.lng)}"></div>
     </div>
-    <div class="msg ${probs.length ? "err" : "ok"}">${probs.length ? probs.map(esc).join("<br>") : "Ready to export."}</div>
+    <div class="msg ${probs.length ? "err" : "ok"}">${msgHtml(q)}</div>
     <div class="fcol">
       <div class="descHead"><label for="f_desc">Description</label></div>
       <textarea id="f_desc" rows="10">${esc(q.description)}</textarea>
@@ -1775,6 +1882,7 @@ function bindForm() {
   $("f_chain").oninput = $("f_chain").onchange = () => {
     const next = $("f_chain").value;
     if (next !== q().chainId) {
+      if (next && isStoryId(next) && !allowGatedJoin(q(), next)) { $("f_chain").value = q().chainId; return; }
       const step = next ? storylineQuests(next).length + 1 : "";   // counted before this quest joins
       detachFromStoryline(q());   // the old storyline closes its gap
       q().chainId = next;
@@ -1886,7 +1994,7 @@ function refreshProblems() {
   if (!q) return;
   const probs = problems(q);
   const box = document.querySelector("#form .msg");
-  if (box) { box.className = "msg " + (probs.length ? "err" : "ok"); box.innerHTML = probs.length ? probs.map(esc).join("<br>") : "Ready to export."; }
+  if (box) { box.className = "msg " + (probs.length ? "err" : "ok"); box.innerHTML = msgHtml(q); }
 }
 
 // Selecting a quest (a tap in the list or on the map) keeps the map view, its position and zoom, and the form as it is.
