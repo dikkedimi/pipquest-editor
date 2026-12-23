@@ -19,10 +19,41 @@ const POLYFILLS = `
 if (typeof AbortSignal !== "undefined" && !AbortSignal.timeout) {
   AbortSignal.timeout = function (ms) { var c = new AbortController(); setTimeout(function () { c.abort(); }, ms); return c.signal; };
 }
-if (typeof window.PointerEvent === "undefined") {   // no pointer events before iOS 13: splitters fall back to touch
-  Element.prototype.setPointerCapture = Element.prototype.setPointerCapture || function () {};
-  Element.prototype.releasePointerCapture = Element.prototype.releasePointerCapture || function () {};
-  Element.prototype.hasPointerCapture = Element.prototype.hasPointerCapture || function () { return false; };
+if (typeof window.PointerEvent === "undefined") {   // no pointer events before iOS 13 (Safari 12 has touch events only)
+  // A touch on a drag handle (a quest's grip, the splitters) becomes pointerdown / pointermove / pointerup on the
+  // element the touch began on; that element keeps "capture" until the finger lifts. Other touches are left alone.
+  var pdTouchTarget = null;
+  var PD_DRAG = ".grip, #splitter, #sideSplitter, #mapSplitter";
+  Element.prototype.setPointerCapture = function () {};
+  Element.prototype.releasePointerCapture = function () {};
+  Element.prototype.hasPointerCapture = function () { return this === pdTouchTarget; };
+  function pdSend(type, touch, el) {
+    var ev = document.createEvent("Event");
+    ev.initEvent(type, true, true);
+    ev.pointerId = 1; ev.pointerType = "touch"; ev.isPrimary = true; ev.button = 0;
+    ev.buttons = type === "pointerup" ? 0 : 1;
+    ev.clientX = touch.clientX; ev.clientY = touch.clientY;
+    el.dispatchEvent(ev);
+  }
+  document.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 1 || !e.target.closest || !e.target.closest(PD_DRAG)) return;
+    pdTouchTarget = e.target;
+    pdSend("pointerdown", e.touches[0], pdTouchTarget);
+  }, true);
+  document.addEventListener("touchmove", function (e) {
+    if (!pdTouchTarget || e.touches.length !== 1) return;
+    e.preventDefault();   // the page does not scroll while a handle is dragged
+    pdSend("pointermove", e.touches[0], pdTouchTarget);
+  }, { capture: true, passive: false });
+  function pdEnd(type) {
+    return function (e) {
+      if (!pdTouchTarget) return;
+      pdSend(type, e.changedTouches[0], pdTouchTarget);
+      pdTouchTarget = null;
+    };
+  }
+  document.addEventListener("touchend", pdEnd("pointerup"), true);
+  document.addEventListener("touchcancel", pdEnd("pointercancel"), true);
 }
 if (typeof Blob !== "undefined" && !Blob.prototype.text) {   // Safari 14+: Load file and Import read files with it
   Blob.prototype.text = function () { var b = this; return new Promise(function (ok, fail) {
@@ -54,6 +85,8 @@ html = html.replace("</style>", `  /* legacy build: flex gap fallback */
   /* satellite too: the filter per tile (below), no filter on the pane and no tint layer */
   body.pipboy.mapSatellite .leaflet-tile-pane { filter: none; }
   body.pipboy.mapSatellite .leaflet-tint-pane div { background: transparent; }
+  /* file manager: New file / Load file / Save file / Unload stack with a gap (flex gap is Safari 14.1+) */
+  #topbar .fileStack > * { margin: 2px 0; }
 </style>`);
 
 // The page is an app, not a web page: no pinch or double-tap zoom (iOS 12 WKWebView honours this).
@@ -71,6 +104,11 @@ html = html.replace(gate, "const SERVED_BY_PHONE = false;   // legacy build: ser
 const dl = "  a.download = name;";
 if (!html.includes(dl)) throw new Error("saveFile download line not found");
 html = html.replace(dl, dl + '\n  if (!("download" in a)) a.target = "_blank";   // legacy build: old Safari opens it in a tab');
+
+// Upgrade pack re-signs under the phone's key; this build has no phone, so the button stays hidden.
+const upgradeShow = '$("packUpgrade").hidden = !legacyKind();';
+if (!html.includes(upgradeShow)) throw new Error("packUpgrade visibility line not found");
+html = html.replace(upgradeShow, '$("packUpgrade").hidden = true;   // legacy build: no phone key to re-sign with');
 
 // Inline scripts: lower each one (external <script src> ones, i.e. Leaflet, are already ES5).
 let count = 0;
