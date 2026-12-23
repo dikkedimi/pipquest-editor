@@ -493,6 +493,7 @@
   </div>
   <div class="bar" id="storyPanel">
     <div class="group storyHead"><button type="button" class="foldBtn" onclick="toggleFold('storyPanel')" title="Show or hide the storyline">&#9662;</button><span class="muted">STORYLINE</span><select id="phoneStory" title="Storylines in this pack"></select></div>
+    <div class="group"><select id="factionFilter" title="Show only the quests of one faction" hidden></select></div>
     <div id="storyCurrent" class="muted" style="width:100%"></div>
     <div class="grid2">
       <button id="f_newsto" type="button">New</button>
@@ -1256,9 +1257,39 @@ async function searchPlace(query) {
 $("placeGo").onclick = () => { const q = $("place").value.trim(); if (q) searchPlace(q); };
 $("place").onkeydown = (e) => { if (e.key === "Enter") $("placeGo").click(); };
 
+// ---- factions: a quest can be exclusive to a faction (docs/pack-factions-and-signing.md, section 1) ----
+// The editor cannot read memberships from the phone, so it keeps its own list of faction IDs with names the author gave them.
+const FACTIONS_KEY = "pdFactions";
+function factionNames() { try { const r = JSON.parse(localStorage.getItem(FACTIONS_KEY) || "{}"); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; } catch (e) { return {}; } }
+function saveFactionName(id, name) { const r = factionNames(); r[id] = name; try { localStorage.setItem(FACTIONS_KEY, JSON.stringify(r)); } catch (e) { /* storage full */ } }
+function factionOf(q) { return q && q.ext && typeof q.ext.faction === "string" ? q.ext.faction : ""; }
+function factionLabel(id) { const n = factionNames()[id]; return n ? n + " (" + id + ")" : id; }
+function knownFactions() { const ids = new Set(Object.keys(factionNames())); quests.forEach((q) => { if (factionOf(q)) ids.add(factionOf(q)); }); return [...ids].sort(); }
+function factionOptions(sel) {
+  return '<option value="">Everyone</option>' + knownFactions().map((id) => `<option value="${esc(id)}"${id === sel ? " selected" : ""}>${esc(factionLabel(id))}</option>`).join("") + '<option value="__new">New faction ID...</option>';
+}
+function setQuestFaction(q, id) {
+  const ext = { ...(q.ext || {}) };
+  if (id) ext.faction = id; else delete ext.faction;
+  delete ext.questSig;   // the quest signature covers the faction: it has to be signed again
+  if (Object.keys(ext).length) q.ext = ext; else delete q.ext;
+}
+function passesFactionFilter(q) { return !factionFilter || (factionFilter === "__none" ? !factionOf(q) : factionOf(q) === factionFilter); }
+let factionFilter = "";   // "" = all, "__none" = for everyone, else a faction ID
+
 // ---- list ----
 // Collection > storyline > quest: storylines are headers, their quests nested in step order, the rest last.
+function renderFactionFilter() {
+  const el = $("factionFilter");
+  if (!el) return;
+  const ids = knownFactions();
+  if (factionFilter && factionFilter !== "__none" && !ids.includes(factionFilter)) factionFilter = "";
+  el.hidden = !ids.length;
+  el.innerHTML = '<option value="">All factions</option><option value="__none">For everyone</option>' + ids.map((id) => `<option value="${esc(id)}">${esc(factionLabel(id))}</option>`).join("");
+  el.value = factionFilter;
+}
 function renderList() {
+  renderFactionFilter();
   const chip = (g, warn) => `<span class="gateChip${warn ? " warn" : ""}" data-chip="${esc(g.id)}" title="Entry gate: ${esc(g.name || g.id)}. Tap to open the gate.">&#128274; ${esc(g.name || "(unnamed gate)")}</span>`;
   const laneOf = (g) => (g ? ` lane" style="--lane:${laneColor(g)}` : "");
   const row = (q, i) => {
@@ -1266,7 +1297,7 @@ function renderList() {
     const byStory = !!g && isStoryId(q.chainId) && g.opens.includes(q.chainId);   // the whole storyline is behind the gate
     const showChip = !!g && !byStory;   // a gated single quest (or a conflict: opened by its own ID while in a storyline)
     const grip = isStoryId(q.chainId) ? `<span class="grip" data-grip="${i}" title="Drag to change the order">&#8942;&#8942;</span>` : "";
-    return `<div class="${i === selected ? "sel" : ""}${isStoryId(q.chainId) ? " inStory" : ""}${laneOf(g)}" data-i="${i}">${grip}${i === selected ? '<span class="muted">This quest: </span>' : ""}${esc(q.title || "(untitled)")}${showChip ? chip(g, isStoryId(q.chainId)) : ""}
+    return `<div class="${i === selected ? "sel" : ""}${isStoryId(q.chainId) ? " inStory" : ""}${laneOf(g)}" data-i="${i}">${grip}${i === selected ? '<span class="muted">This quest: </span>' : ""}${esc(q.title || "(untitled)")}${showChip ? chip(g, isStoryId(q.chainId)) : ""}${factionOf(q) ? `<span class="gateChip" title="Only members of ${esc(factionLabel(factionOf(q)))} see this quest">${esc(factionNames()[factionOf(q)] || factionOf(q))}</span>` : ""}
      <div class="muted">${esc(q.id)}${q.chainId ? " · " + esc(q.chainId) + " " + esc(q.chainIndex) : ""}</div></div>`;
   };
   // Only the storyline chosen in the storyline panel (or the quests without one). Other storylines are not listed.
@@ -1275,9 +1306,9 @@ function renderList() {
   if (isStoryId(shown)) {
     const sg = gates.find((g) => gateReadable(g) && g.opens.includes(shown));
     html += `<div class="storyHead${laneOf(sg)}">${esc(storyNames[shown] || shown)} <span class="muted">${esc(shown)}</span>${sg ? chip(sg, false) : ""}</div>`;
-    html += storylineQuests(shown).map((q) => row(q, quests.indexOf(q))).join("");
+    html += storylineQuests(shown).filter(passesFactionFilter).map((q) => row(q, quests.indexOf(q))).join("");
   } else {
-    const loose = quests.map((q, i) => [q, i]).filter(([q]) => !isStoryId(q.chainId));
+    const loose = quests.map((q, i) => [q, i]).filter(([q]) => !isStoryId(q.chainId) && passesFactionFilter(q));
     if (loose.length) html += `<div class="storyHead">NO STORYLINE</div>` + loose.map(([q, i]) => row(q, i)).join("");
   }
   if (gates.length) {
@@ -1847,6 +1878,9 @@ function renderForm() {
 
       ${field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"')}
       ${questGateHtml(q)}
+      <label class="secTitle" for="f_faction">FACTION</label>
+      <select id="f_faction"${isMineQuest(q) ? "" : " disabled"}>${factionOptions(factionOf(q))}</select>
+      <div class="muted">${isMineQuest(q) ? "Shared with everyone, but only members of the faction see it. Not secret: it only filters. Needs a phone that supports factions." : "Only the author can change the faction."}</div>
       ${questRewardHtml(q)}
       </div>
       <div class="winBox tabPanel" data-tab="availability" style="${formTab === 'availability' ? '' : 'display:none'}">
@@ -1882,6 +1916,19 @@ function bindForm() {
   bind("f_lat", "lat", Number); bind("f_lng", "lng", Number);
   ["f_lat", "f_lng"].forEach((id) => { const el = $(id); if (el) el.onchange = () => { const q = quests[selected]; if (q) noteRecentSpot(q.lat, q.lng); }; });
   bind("f_acc", "fixAccuracy");
+  if ($("f_faction")) $("f_faction").onchange = async () => {
+    const cur = quests[selected], el = $("f_faction");
+    let id = el.value;
+    if (id === "__new") {
+      const v = await askText("Faction ID (FAC- and 8 characters 0-9 A-F, from the faction's invite)", "FAC-");
+      id = v === null ? factionOf(cur) : v.trim().toUpperCase();
+      if (v !== null && !FACTION_RE.test(id)) { setStatus("That is not a faction ID: FAC- followed by 8 characters 0-9 or A-F."); id = factionOf(cur); }
+      else if (v !== null) { const n = await askText("A name for " + id + " (only shown here)", factionNames()[id] || ""); if (n !== null && n.trim()) saveFactionName(id, n.trim()); }
+    }
+    setQuestFaction(cur, id);
+    el.innerHTML = factionOptions(id); el.value = id;
+    renderList(); refreshProblems(); renderPackState();
+  };
   bindQuestGateAndReward(q());
   // Checkpoint: changes only on Enter. The quest takes the new number and the quest that had it takes this one's
   // old number (a swap). Numbers stay 1..N in the storyline, so gaps and duplicates cannot happen.
@@ -4260,10 +4307,11 @@ function renderAuthorReg() {
   if (!box) return;
   const r = authorRegistry(), list = Object.values(r).sort((a, b) => String(b.lastSeen).localeCompare(String(a.lastSeen)));
   const dev = devAuthors(), active = (() => { try { return phoneFp; } catch (e) { return ""; } })();   // phoneFp is not set up yet on the first render
-  if (list.length < 2 && !dev) { box.innerHTML = ""; return; }   // players see one author, nothing more
-  box.innerHTML = '<div class="muted" style="margin-top:4px">AUTHORS ON THIS EDITOR' + (dev ? " (DEVELOPER)" : "") + "</div>" + list.map((e) =>
+  if (!list.length && !dev) { box.innerHTML = ""; return; }
+  const help = '<div class="muted" style="font-size:11px;margin:2px 0">An author is the signing key, shown as its fingerprint. A new phone that got the identity by a move (backup or transfer) keeps the same fingerprint, so it is still you: nothing to do. A different fingerprint is a different author, even with the same callsign.</div>';
+  box.innerHTML = '<div class="muted" style="margin-top:4px">AUTHORS ON THIS EDITOR' + (dev ? " (DEVELOPER)" : "") + "</div>" + help + list.map((e) =>
     '<div class="muted" style="font-size:12px">' + (e.fp === active ? "&#9679; " : "") + esc(e.label || e.name || "(no name)") + " " + esc(e.fp.slice(0, 8)) +
-    (e.role === "test" ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "") + " " + esc(e.lastPhone || "") +
+    (e.role === "test" ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "") + " " + esc(e.lastPhone || "") + (e.lastSeen ? ' <span title="last seen">' + esc(String(e.lastSeen).slice(0, 10)) + "</span>" : "") +
     (dev ? ' <button type="button" data-ar="role" data-fp="' + esc(e.fp) + '">' + (e.role === "test" ? "main" : "test") + '</button><button type="button" data-ar="label" data-fp="' + esc(e.fp) + '">label</button>' : "") +
     ' <button type="button" data-ar="forget" data-fp="' + esc(e.fp) + '" title="Forget this author here. Packs are not deleted.">forget</button></div>').join("") +
     '<div><button type="button" id="authorsExport">Export</button><button type="button" id="authorsImport">Import</button><input type="file" id="authorsFile" accept=".json,application/json" hidden></div>';
@@ -4909,7 +4957,9 @@ function renderPackState() {
   const foreign = isRealSig() && !!phoneFp && !actAs && !!packMeta.fp && packMeta.fp.toLowerCase() !== phoneFp;
   const otherKey = foreign ? " This pack belongs to " + (authorOf(packMeta.fp, packMeta.authorName) || "another author") + " (" + packMeta.fp.slice(0, 8) + "). Connect that phone, or save a copy as " + (phoneCallsign || "you") + "." : "";
   $("packCopyAsMe").hidden = !foreign;
-  el.textContent = (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext + otherKey;
+  const testAuthor = !!packMeta.fp && (authorRegistry()[String(packMeta.fp).toLowerCase()] || {}).role === "test";   // a tester's second identity
+  $("pbCounts").innerHTML = esc($("pbCounts").textContent) + (testAuthor ? ' <b style="color:var(--warn,#b26a00)">TEST</b>' : "");
+  el.textContent = (testAuthor ? "TEST AUTHOR. " : "") + (packMeta.testing ? "TESTING. " : "") + signed + (packMeta.published ? " PUBLISHED." : " Not published.") + qtext + otherKey;
   $("packUpgrade").hidden = !legacyKind();
   $("packTesting").checked = !!packMeta.testing;
   $("packTesting").disabled = isLocked();
@@ -5019,6 +5069,9 @@ async function syncToPhone() {
       if (gates.length && !phoneFeatures.includes("gates")) {
         throw new Error("the pack \"" + (name || "(untitled)") + "\" has entry gates, and this phone's PipDroid does not know them yet: update the phone app first");
       }
+      if (quests.some(factionOf) && !phoneFeatures.includes("factions")) {
+        throw new Error("the pack \"" + (name || "(untitled)") + "\" has faction quests, and this phone's PipDroid does not know factions yet: update the phone app first");
+      }
       await ensureSeals();
       const pack = buildPack();
       // the author's own phone also keeps the readable copy of each sealed gate (for Get from phone); the phone never
@@ -5069,6 +5122,7 @@ function looseSnapshot() {
 function storySnapshot(id) {
   try { return JSON.stringify({ name: storyNames[id] || id, quests: storylineQuests(id).map(toEntry) }); } catch (e) { return null; }
 }   // null = follow the selected quest
+$("factionFilter").onchange = () => { factionFilter = $("factionFilter").value; renderList(); };
 $("phoneStory").onchange = () => { focusStory = $("phoneStory").value; refreshAll(); frameView(); };
 function refreshStories() {
   const sel = $("phoneStory");
