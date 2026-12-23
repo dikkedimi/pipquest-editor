@@ -49,7 +49,7 @@ function askWhereToSave(item) {
   // the filter of the file's own extension comes first, so a project (.piq) is never saved as a pack (.paq)
   const name = item.getFilename();
   const ext = (name.split(".").pop() || "").toLowerCase();
-  const all = [{ name: "PipQuest pack", extensions: ["paq"] }, { name: "PipQuest project", extensions: ["piq"] }, { name: "JSON", extensions: ["json"] }];
+  const all = [{ name: "PipQuest pack", extensions: ["paq"] }, { name: "PipQuest project", extensions: ["piq"] }, { name: "JSON", extensions: ["json"] }, { name: "SVG plaque", extensions: ["svg"] }];
   const picked = dialog.showSaveDialogSync(BrowserWindow.getFocusedWindow(), {
     defaultPath: name,
     filters: [...all.filter((f) => f.extensions.includes(ext)), ...all.filter((f) => !f.extensions.includes(ext))]
