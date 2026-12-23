@@ -87,6 +87,15 @@ html = html.replace("</style>", `  /* legacy build: flex gap fallback */
   body.pipboy.mapSatellite .leaflet-tint-pane div { background: transparent; }
   /* file manager: New file / Load file / Save file / Unload stack with a gap (flex gap is Safari 14.1+) */
   #topbar .fileStack > * { margin: 2px 0; }
+  /* iPad: the connection message sits at the top of the quest form (above the title bar), not in the top bar */
+  body.pipboy.tablet #formCol > #status { position: static; display: block; flex: none; width: auto; height: auto; margin: 0; padding: 4px 10px; font-size: 12px; line-height: 1.2; white-space: normal; text-align: left; transform: none; border-bottom: 1px solid #ccc; }
+  body.pipboy.tablet #formCol > #status:empty { display: none; }
+  /* iPad (Safari 12): flex gap is ignored, so the form's columns had no spacing and the form ran wider. The spacing is
+     margins on the columns instead (the two-column flex layout stays). */
+  body.pipboy.tablet #form { gap: 0; }
+  body.pipboy.tablet #form > .fcol { margin: 0 9px; }
+  body.pipboy.tablet #form > .fcol:first-child { margin-left: 0; }
+  body.pipboy.tablet #form > .fcol:last-child { margin-right: 0; }
   /* drag handles on a touch screen: the line stays 6 px, but the touch target is 24 px (the pseudo-element is
      invisible), a grip mark shows where to grab, and the page does not scroll under a finger */
   #sideSplitter, #splitter, #mapSplitter { position: relative; z-index: 1100; touch-action: none; align-self: stretch; }   /* above the map controls (z-index 1000) */
@@ -113,6 +122,13 @@ html = html.replace(gate, "const SERVED_BY_PHONE = false;   // legacy build: ser
 const dl = "  a.download = name;";
 if (!html.includes(dl)) throw new Error("saveFile download line not found");
 html = html.replace(dl, dl + '\n  if (!("download" in a)) a.target = "_blank";   // legacy build: old Safari opens it in a tab');
+
+// The connection message moves from the top bar to the top of the quest form (legacy iPad layout). Its id is kept:
+// the script writes into it by id; the form's own contents are rewritten, so it stays outside #form.
+const statusLine = '<div class="muted" id="status"></div>';
+if (!html.includes(statusLine) || !html.includes('<div id="formBar">')) throw new Error("status or formBar not found");
+html = html.replace(statusLine, "");
+html = html.replace('<div id="formBar">', statusLine + '\n    <div id="formBar">');
 
 // Upgrade pack re-signs under the phone's key; this build has no phone, so the button stays hidden.
 const upgradeShow = '$("packUpgrade").hidden = !legacyKind();';

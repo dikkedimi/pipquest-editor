@@ -507,6 +507,15 @@ window.addEventListener("unhandledrejection", function(e) {
   body.pipboy.mapSatellite .leaflet-tint-pane div { background: transparent; }
   /* file manager: New file / Load file / Save file / Unload stack with a gap (flex gap is Safari 14.1+) */
   #topbar .fileStack > * { margin: 2px 0; }
+  /* iPad: the connection message sits at the top of the quest form (above the title bar), not in the top bar */
+  body.pipboy.tablet #formCol > #status { position: static; display: block; flex: none; width: auto; height: auto; margin: 0; padding: 4px 10px; font-size: 12px; line-height: 1.2; white-space: normal; text-align: left; transform: none; border-bottom: 1px solid #ccc; }
+  body.pipboy.tablet #formCol > #status:empty { display: none; }
+  /* iPad (Safari 12): flex gap is ignored, so the form's columns had no spacing and the form ran wider. The spacing is
+     margins on the columns instead (the two-column flex layout stays). */
+  body.pipboy.tablet #form { gap: 0; }
+  body.pipboy.tablet #form > .fcol { margin: 0 9px; }
+  body.pipboy.tablet #form > .fcol:first-child { margin-left: 0; }
+  body.pipboy.tablet #form > .fcol:last-child { margin-right: 0; }
   /* drag handles on a touch screen: the line stays 6 px, but the touch target is 24 px (the pseudo-element is
      invisible), a grip mark shows where to grab, and the page does not scroll under a finger */
   #sideSplitter, #splitter, #mapSplitter { position: relative; z-index: 1100; touch-action: none; align-self: stretch; }   /* above the map controls (z-index 1000) */
@@ -554,7 +563,7 @@ window.addEventListener("unhandledrejection", function(e) {
       <select id="themeSel" title="Colour theme"><option value="green">Green</option><option value="amber">Amber</option><option value="blue">Blue</option><option value="mono">Mono</option></select></div>
     <input type="file" id="projectFile" accept="application/json,.piq,.json" hidden>
     <input type="file" id="file" accept="application/json,.paq,.json" hidden>
-    <div class="muted" id="status"></div>
+    
   </div>
 <div id="mergeBox" hidden><div class="askInner">
   <div id="mergeMsg"></div>
@@ -631,6 +640,7 @@ window.addEventListener("unhandledrejection", function(e) {
       <button id="toggleMap" type="button" style="margin-left:auto">Hide map</button></div>
     <div id="map"></div>
     <div id="mapSplitter" title="Drag to resize the map"></div>
+    <div class="muted" id="status"></div>
     <div id="formBar"><span class="muted">TITLE</span><input id="f_title" type="text" autocomplete="off"><button id="f_newid" type="button">New ID</button><span id="f_id" class="idText"></span><button id="f_savequest" type="button" disabled>Save quest</button><button id="toggleForm" type="button">Hide editor</button></div>
     <div id="form"></div>
   </div>
