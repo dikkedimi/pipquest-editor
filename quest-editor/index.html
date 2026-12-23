@@ -1838,7 +1838,8 @@ function renderForm() {
       <label for="f_plaqueText" style="margin-top:6px">Plaque text (the code; more lines are possible)</label>
       <textarea id="f_plaqueText" rows="2" placeholder="numbers, one line or more" autocomplete="off">${esc(plaqueTexts[q.id] !== undefined ? plaqueTexts[q.id] : q.code)}</textarea>
       <div class="plaqueRow" style="margin-top:4px"><label>QR <select id="f_plaqueQr"><option value="squares"${plaqueCfg.qr === "squares" ? " selected" : ""}>squares</option><option value="dots"${plaqueCfg.qr === "dots" ? " selected" : ""}>dots (easier to engrave)</option></select></label>
-        <button id="f_plaqueLayer" type="button">Add my SVG layer</button><button id="f_plaqueLayerOff" type="button" hidden>Remove layer</button><input id="f_plaqueFile" type="file" accept=".svg,image/svg+xml" hidden></div>
+        <button id="f_plaqueLayer" type="button">Add my SVG layer</button><button id="f_plaqueLayerOff" type="button" hidden>Remove layer</button>
+        <label id="f_plaqueScaleBox" hidden>Layer size <input id="f_plaqueScale" type="range" min="10" max="400" step="5" value="${Math.round((Number(plaqueCfg.ls) || 1) * 100)}" style="width:140px;vertical-align:middle"> <span id="f_plaqueScaleVal">${Math.round((Number(plaqueCfg.ls) || 1) * 100)}%</span></label><input id="f_plaqueFile" type="file" accept=".svg,image/svg+xml" hidden></div>
       <div id="f_plaquePreview" style="margin-top:4px"></div>
       <div class="muted">Drag the QR code in the preview to where it suits your design. It is always on top and on every plaque. Your own SVG layer goes under it.</div>
       <div class="plaqueRow" style="margin-top:4px"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>
@@ -1926,7 +1927,8 @@ function bindForm() {
     plaqueCfg.layer = text; savePlaqueCfg(); refreshPlaque();
     setStatus("Layer added under the QR code. It is scaled to the tag: draw it at the tag's size (22.08 x 52.07 mm).");
   };
-  $("f_plaqueLayerOff").onclick = () => { plaqueCfg.layer = ""; savePlaqueCfg(); refreshPlaque(); };
+  $("f_plaqueLayerOff").onclick = () => { plaqueCfg.layer = ""; plaqueCfg.ls = 1; plaqueCfg.lx = 0; plaqueCfg.ly = 0; $("f_plaqueScale").value = 100; $("f_plaqueScaleVal").textContent = "100%"; savePlaqueCfg(); refreshPlaque(); };
+  $("f_plaqueScale").oninput = (e) => { plaqueCfg.ls = e.target.value / 100; $("f_plaqueScaleVal").textContent = e.target.value + "%"; savePlaqueCfg(); refreshPlaque(); };
   refreshPlaque();
   if ($("f_plaque")) $("f_plaque").onclick = () => {
     const p = quests[selected], name = "plaque-" + p.id + ".svg";
@@ -3100,6 +3102,7 @@ function refreshPlaque() {
   b.disabled = !!why;
   $("f_plaqueWhy").textContent = why;
   $("f_plaqueLayerOff").hidden = !plaqueCfg.layer;
+  $("f_plaqueScaleBox").hidden = !plaqueCfg.layer;
   // the preview shows what is typed (as text when it is not digits, which cannot be engraved yet); the sample only while nothing is typed
   const typed = plaqueLines(q), sample = typed.length ? typed : ["123456"];
   try { const made = plaqueSvg(sample); showPlaquePreview(made.svg, made.zone); } catch (err) { $("f_plaquePreview").textContent = err.message; }
@@ -3237,7 +3240,9 @@ function plaqueSvg(lines, template = PLAQUE_EXAMPLE_SVG, cfg = plaqueCfg) {
       layer.setAttribute("id", "userLayer");
       // the layer's offset (set by dragging it in the preview), kept inside a tag-sized move
       const lx = Math.max(-w, Math.min(w, Number(cfg.lx) || 0)), ly = Math.max(-h, Math.min(h, Number(cfg.ly) || 0));
-      layer.setAttribute("x", vx + lx); layer.setAttribute("y", vy + ly); layer.setAttribute("width", w); layer.setAttribute("height", h);
+      // the size slider: the layer grows or shrinks around the middle of the tag
+      const ls = Math.max(0.1, Math.min(4, Number(cfg.ls) || 1));
+      layer.setAttribute("x", vx + lx + (w - w * ls) / 2); layer.setAttribute("y", vy + ly + (h - h * ls) / 2); layer.setAttribute("width", w * ls); layer.setAttribute("height", h * ls);
       if (!layer.getAttribute("viewBox") && parseFloat(lay.getAttribute("width")) && parseFloat(lay.getAttribute("height"))) layer.setAttribute("viewBox", "0 0 " + parseFloat(lay.getAttribute("width")) + " " + parseFloat(lay.getAttribute("height")));
       // behind the template's design (target, title, code), so those stay readable; the QR is still on top
       const design = doc.getElementById("target-bg") || doc.getElementById("title-bg") || doc.getElementById("target") || svg.querySelector("#title-pipquest, #code");
