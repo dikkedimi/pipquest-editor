@@ -3179,7 +3179,11 @@ function notePhoneSeen(name, phonePrint) { phoneSeen[name] = { phone: phonePrint
 function foreignQuests(pack) {
   // a pack signed with this phone's key is the player's own, whatever player ID its quests carry (old packs: the private PID)
   if (!actAs && phoneFp && String(pack.author?.fp || "").toLowerCase() === phoneFp) return [];
-  return (pack.quests || []).filter((q) => !(q.authorId ? q.authorId === mePid() : (!!meName() && String(q.author || "").trim() === meName())));
+  // Not signed by another key, the callsign counts too: quests from before the public ID carry the private PID, which the phone no longer sends.
+  const otherKey = !!pack.author?.fp && !actAs && String(pack.author.fp).toLowerCase() !== phoneFp;
+  const byName = (q) => !!meName() && String(q.author || "").trim() === meName();
+  const mine = (q) => (!!q.authorId && q.authorId === mePid()) || (byName(q) && (!otherKey || !q.authorId));
+  return (pack.quests || []).filter((q) => !mine(q));
 }
 // On connect: which of the project's packs changed on the phone since this editor last synced or loaded them.
 async function checkPhoneVersions() {
@@ -3474,7 +3478,9 @@ function renderPackState() {
 function legacyKind() {
   if (packMeta.testing || !quests.length) return "";
   if (packMeta.sig) return packMeta.sig.startsWith("dev:") ? "dev" : (!packMeta.key || !packMeta.fp ? "nokey" : "");
-  return quests.some((q) => !q.authorId) ? "noid" : "";
+  if (quests.some((q) => !q.authorId)) return "noid";
+  // the player's own quests with an author ID that is not the phone's current public ID (the old private PID)
+  return phonePid && !actAs && quests.some((q) => isMineQuest(q) && q.authorId !== phonePid) ? "oldid" : "";
 }
 async function upgradePack() {
   if (!legacyKind()) return;
@@ -3486,7 +3492,8 @@ async function upgradePack() {
   const name = (packName || "pack").replace(/[^\w.-]+/g, "-") + ".pre-upgrade-" + new Date().toISOString().slice(0, 10) + ".paq";
   saveFile(name, before);   // the pack as it is now, before anything changes
   packMeta = { ...defaultMeta(), testing: false };   // a dev or incomplete signature is dropped
-  quests.forEach((q) => { if (!q.authorId && isMineQuest(q)) q.authorId = phonePid; });
+  quests.forEach((q) => { if (isMineQuest(q) && q.authorId !== phonePid) q.authorId = phonePid; });   // old private IDs become the public ID
+  stripQuestSigs();
   await signPack(false);
   if (verifyState() === "VERIFIED") setStatus("Upgraded: signed under your phone's key. The old version was saved as " + name + ". Publish again if it was published.");
 }
@@ -3516,17 +3523,24 @@ async function syncToPhone() {
   try {
     // A deletion the phone already did is not a failure. Only a lost connection stops the sync.
     // A removal the phone already did (404) is fine. A refused one (403: not the author's quest) is reported, not hidden.
-    const refused = [];
+    const refused = [], failed = [], removed = [];
     const tolerant = (p, what) => p.catch((err) => {
       if (err.network) throw err;
       if (/refused the request \(403\)/.test(err.message)) refused.push(what);
+      else if (!/\(404\)/.test(err.message)) failed.push(what + ": " + err.message);   // a 404 means the phone already did it
     });
     for (const id of pendingDeletes.storylines) await tolerant(phoneFetch("/api/delete-storyline?id=" + encodeURIComponent(id), { method: "POST" }), "storyline " + (storyNames[id] || id));
     for (const id of pendingDeletes.quests) await tolerant(phoneFetch("/api/delete-quest?id=" + encodeURIComponent(id), { method: "POST" }), "quest " + id);
     // No rename call: a pack sent under its new name moves its quests to it (the old name empties on the phone).
-    for (const name of pendingPackRemovals) await tolerant(phoneFetch("/api/remove-pack?pack=" + encodeURIComponent(name), { method: "POST" }), "pack " + name);
+    // A removal the phone refused or failed stays queued, so the next SYNC tries it again (and says so).
+    const keepRemovals = [];
+    for (const name of pendingPackRemovals) {
+      const before = refused.length + failed.length;
+      await tolerant(phoneFetch("/api/remove-pack?pack=" + encodeURIComponent(name), { method: "POST" }).then(async (r) => { removed.push("pack " + name + ": " + (await r.text()).slice(0, 80)); }), "pack " + name);
+      if (refused.length + failed.length > before) keepRemovals.push(name);
+    }
     pendingDeletes = { quests: [], storylines: [] };
-    pendingPackRemovals = [];
+    pendingPackRemovals = keepRemovals;
     for (const name of names) {
       switchPack(name);   // the pack being sent is the active one
       // an empty pack (e.g. the default one of a new project) is not sent: the phone would only record its name.
@@ -3558,7 +3572,9 @@ async function syncToPhone() {
     await refreshPackList();
     await fetchOverview();
     setStatus("Synced " + sent + " pack(s) to the phone: added " + added + ", updated " + updated + ", rejected " + rejected + " (the phone could not read them)." + (journeyWarnings().missingOnPhone ? " Journeys still missing on the phone: " + journeyWarnings().missingOnPhone + "." : ""));
-    if (refused.length) setStatus("Not removed on the phone (only the author of a quest can remove it): " + refused.join(", ") + ".");
+    if (removed.length) setStatus($("status").textContent + " Phone answered: " + removed.join("; ") + ".");
+    if (failed.length) setStatus($("status").textContent + " Removal problem on the phone: " + failed.join("; ") + ".");
+    if (refused.length) setStatus($("status").textContent + " Not removed on the phone (it refused: only the author of a quest can remove it): " + refused.join(", ") + ". They stay queued.");
   } catch (err) {
     setStatus("Sync failed, the editor keeps its changes: " + err.message);
     pingPhone();
