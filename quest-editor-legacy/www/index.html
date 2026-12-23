@@ -507,6 +507,15 @@ window.addEventListener("unhandledrejection", function(e) {
   body.pipboy.mapSatellite .leaflet-tint-pane div { background: transparent; }
   /* file manager: New file / Load file / Save file / Unload stack with a gap (flex gap is Safari 14.1+) */
   #topbar .fileStack > * { margin: 2px 0; }
+  /* drag handles on a touch screen: the line stays 6 px, but the touch target is 24 px (the pseudo-element is
+     invisible), a grip mark shows where to grab, and the page does not scroll under a finger */
+  #sideSplitter, #splitter, #mapSplitter { position: relative; z-index: 1100; touch-action: none; align-self: stretch; }   /* above the map controls (z-index 1000) */
+  #sideSplitter::before, #splitter::before { content: ""; position: absolute; top: 0; bottom: 0; left: -9px; right: -9px; }
+  #mapSplitter::before { content: ""; position: absolute; left: 0; right: 0; top: -9px; bottom: -9px; }
+  #sideSplitter::after, #splitter::after { content: ""; position: absolute; left: 1px; top: 50%; width: 4px; height: 56px; margin-top: -28px; border-radius: 2px; background: #888; pointer-events: none; }
+  #mapSplitter::after { content: ""; position: absolute; top: 1px; left: 50%; height: 4px; width: 56px; margin-left: -28px; border-radius: 2px; background: #888; pointer-events: none; }
+  body.pipboy #sideSplitter::after, body.pipboy #splitter::after, body.pipboy #mapSplitter::after { background: var(--fg-mid, #888); }
+  #sideSplitter.dragging::after, #splitter.dragging::after, #mapSplitter.dragging::after { background: var(--fg, #333); }
 </style>
 </head>
 <body>
