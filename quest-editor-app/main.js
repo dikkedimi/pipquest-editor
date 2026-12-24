@@ -26,6 +26,15 @@ function serveWww(request) {
 }
 
 // The phone's API, called from here so the phone needs no CORS headers. Returns {status, body}; status 0 = unreachable.
+// Signing diagnostics: one line per step, appended to signing.log in the app's logs folder (macOS: ~/Library/Logs/PipQuest Editor).
+ipcMain.handle("pd:log", async (_event, line) => {
+  try {
+    const dir = app.getPath("logs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "signing.log"), String(line).slice(0, 4000) + "\n");
+  } catch (err) { /* logging must never break the editor */ }
+});
+
 ipcMain.handle("pd:request", async (_event, url, opts = {}) => {
   let target;
   try { target = new URL(url); } catch (e) { return { status: 0, body: "" }; }

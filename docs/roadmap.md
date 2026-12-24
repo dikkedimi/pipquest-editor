@@ -105,6 +105,11 @@ Collected 2026-12-16; none are started.
   - background plan: `plans/moon-events.md`.
 - **Tags:** a tag-based theme system for quests (for example history, water, architecture). Needs the tag list and
   whether a quest can have several tags.
+- **Transit:** integrate public transit in the editor and the app (idea from 2026-12-24, while waiting for the bus).
+  Possible uses: a walk or ride between checkpoints shown with its transit legs; a quest that starts at a stop or
+  station; a transit-based journey measure. Open: which transit data source (and its licence), whether the phone works
+  offline, and how transit legs change the journey measure and the signed content (any new key is part of the pack
+  signature, see `docs/signing-and-publishing-spec.md`).
 
 ## Notes terminology
 - **Quest description** (`description`): the quest's own text, shown in the phone's quest details.

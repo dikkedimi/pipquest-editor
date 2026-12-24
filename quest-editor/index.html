@@ -42,6 +42,9 @@
   body.pipboy #topbar .saveDivider { border-right-color: var(--fg); }
   /* the status strip is as wide as the map: it starts where the left column ends */
   #topbar #status { flex: 0 0 calc(100% - 270px); margin-left: 270px; min-height: 1.2em; text-align: center; }
+  /* loading label: always in the top bar's bottom-right corner, shown while the phone is asked or journeys are measured */
+  #topbar #loadingNote { position: absolute; right: 10px; bottom: 4px; font-size: 12px; font-weight: 600; visibility: hidden; }
+  #topbar #loadingNote.on { visibility: visible; }
   #wrap { display: flex; flex: 1; min-height: 0; width: 100%; }
   #side { width: 270px; border-right: 1px solid #ccc; display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
   #side .bar { padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #ccc; }
@@ -445,6 +448,11 @@
         <input id="appPin" class="appOnly" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="PIN (4 digits)" hidden>
         <button id="syncBtn" type="button" disabled>Sync</button>
       </div>
+      <div class="group connRow">
+        <button id="idBackup" type="button" disabled title="Save the phone's ID (its signing key) to a file. First tap BACK UP MY ID on the phone and type a passphrase there.">Back up phone ID</button>
+        <button id="idRestore" type="button" disabled title="Restore the phone's ID from a backup file. The passphrase is typed on the phone, never here.">Restore phone ID</button>
+        <input type="file" id="idFile" accept=".piqid,text/plain" hidden>
+      </div>
     </div>
     <a id="coffee" href="https://buymeacoffee.com/grootger" target="_blank" rel="noopener">Buy me a coffee</a>
     </div>
@@ -459,6 +467,7 @@
       <select id="themeSel" title="Colour theme"><option value="green">Green</option><option value="amber">Amber</option><option value="blue">Blue</option><option value="mono">Mono</option></select></div>
     <input type="file" id="projectFile" accept="application/json,.piq,.json" hidden>
     <input type="file" id="file" accept="application/json,.paq,.json" hidden>
+    <div class="muted" id="loadingNote" title="The editor is waiting for the phone or measuring journeys">Loading data...</div>
     <div class="muted" id="status"></div>
   </div>
 <div id="mergeBox" hidden><div class="askInner">
@@ -490,8 +499,8 @@
     </div>
     <div class="checkRow">
       <label class="check" title="Test content: cannot be signed or published. Unlock the pack to change it."><input type="checkbox" id="packTesting"> Testing</label>
-      <label class="check" title="Sign with the phone's key (locks the pack). Uncheck to unlock (author only)."><input type="checkbox" id="packSigned"> Sign</label>
-      <label class="check" title="Publish: the phone may pass this pack on. Needs a signature; not for testing packs."><input type="checkbox" id="packPublished"> Publish</label>
+      <label class="check" title="Sign the pack with the phone's key and lock it. Quests are not signed here: Publish signs every quest too. Uncheck to unlock (author only)."><input type="checkbox" id="packSigned"> Sign</label>
+      <label class="check" title="Publish: signs every quest and the pack with the phone's key, then lets the phone pass the pack on. Needs Sign first; not for testing packs."><input type="checkbox" id="packPublished"> Publish</label>
       <button id="packCopyAsMe" type="button" hidden title="This pack belongs to another author. Save an unsigned copy under your identity (the original stays as it is).">Save a copy as me</button>
       <button id="packUpgrade" type="button" hidden title="A legacy pack: sign it under your phone's key. The file as it is now is saved first.">Upgrade pack</button>
       <button id="phoneRemove" type="button" class="dangerSmall">Delete</button>
@@ -754,7 +763,7 @@ const newGateId = () => "GTE-" + hex8();
 const newPerkId = () => "CP-" + hex8();
 function blankGate(lat, lng) {
   return { id: newGateId(), name: "", lat: +lat.toFixed(6), lng: +lng.toFixed(6), radiusM: GATE_DEFAULT_RADIUS_M, sealed: true, opens: [], seal: null,
-    win: { dates: "", time: null, weekdays: [], sun: null, season: null }, moon: null };   // win/moon: when the gate can be entered
+    win: { dates: "", time: null, weekdays: [], sun: null, season: null }, moon: null, irradiated: 0 };   // win/moon: when the gate can be entered
 }
 const gateReadable = (g) => !g.raw;
 const currentGate = () => gates.find((g) => g.id === selectedGate) || null;
@@ -814,6 +823,7 @@ function gateProblems(g) {
   if (!(g.lat >= -90 && g.lat <= 90 && g.lng >= -180 && g.lng <= 180)) out.push("The gate needs a spot on the map");
   if (!(g.radiusM >= 1 && g.radiusM <= GATE_MAX_RADIUS_M)) out.push("Gate radius: 1 to " + GATE_MAX_RADIUS_M + " m");
   out.push(...winProblems(g));   // the gate's availability window, the same rules as a quest's
+  if (!irradiatedOk(g)) out.push(irradiatedMsg);
   if (!g.opens.length || g.opens.length > GATE_MAX_OPENS) out.push("A gate opens 1 to " + GATE_MAX_OPENS + " quests or storylines");
   const known = new Set([...quests.map((q) => q.id), ...storyIdsIn(quests)]);
   if (g.opens.some((id) => !known.has(id))) out.push("A gate can only open quests and storylines of its own pack");
@@ -886,13 +896,15 @@ function gateCore(g) {
   const core = { name: g.name.trim(), lat: g.lat, lng: g.lng, radiusM: Number(g.radiusM), opens: [...g.opens] };
   const rule = windowRuleOf(g);
   if (rule) core.windowRule = rule;
+  if (irradiatedOk(g) && irradiatedTier(g)) core.irradiated = irradiatedTier(g);   // inside a sealed box too
   return core;
 }
 // The pack's record of a gate as it travels. snapshot: a sealed gate as its content (stable for change detection).
 function gateRecord(g, snapshot = false) {
   if (!gateReadable(g)) return g.raw;
   if (!g.sealed) return { id: g.id, ...gateCore(g) };
-  if (snapshot) return { id: g.id, sealedContent: gatePrint(g) };
+  // an object, not the JSON text: packSnapshot leaves out questSig (random per signature) at every depth, and text would keep it
+  if (snapshot) return { id: g.id, sealedContent: JSON.parse(gatePrint(g)) };
   if (!g.seal || g.seal.print !== gatePrint(g)) throw new Error("gate \"" + (g.name || g.id) + "\" is not sealed yet: try again");
   const { print, ...sealed } = g.seal;
   return { id: g.id, sealed };
@@ -906,6 +918,7 @@ function gateFromRecord(r) {
   return { id: r.id, name: src.name || "", lat: src.lat, lng: src.lng, radiusM: src.radiusM ?? GATE_DEFAULT_RADIUS_M,
     sealed: !!r.sealed, opens: Array.isArray(src.opens) ? [...src.opens] : [],
     seal: r.sealed ? { print: null, ...r.sealed } : null,
+    irradiated: src.irradiated === undefined ? 0 : src.irradiated,
     win: winFromRule(wr),
     moon: wr?.moon ? { phase: wr.moon.phase || "full", toleranceHours: wr.moon.toleranceHours ?? 0, night: wr.moon.night ?? true } : null };
 }
@@ -987,6 +1000,7 @@ function problems(q) {
   if (!ID_RE.test(q.id)) out.push("ID must be PIP- followed by 8 uppercase hex characters");
   const gate = gateOf(q);
   if (!gate.geo && !gate.code) out.push("Pick at least one completion gate: geo checkpoint or secret code");
+  if (!irradiatedOk(q)) out.push(irradiatedMsg);
   if (gate.code && !HASH_RE.test(q.secretHash)) out.push("Set a secret code (the hash is computed from it)");
   if (!q.title.trim()) out.push("Title is required");
   if (!String(q.author || "").trim()) out.push("Author is required: the callsign on the phone");
@@ -1126,6 +1140,29 @@ function journeyWarnings() {
   };
 }
 
+// ---- irradiated quests and gates (docs/irradiated.md): an optional tier 1-5; the key is omitted when there is none ----
+const IRR_NAMES = ["Faint", "Low", "Moderate", "High", "Severe"];
+const IRR_COLORS = ["#c6e48b", "#e6c84a", "#f0903a", "#e0452a", "#9b1b3a"];   // a shade from faint to severe
+const IRR_ZONE_M = 25;   // the phone's smallest zone: a quest's 25 m, a gate's radius but at least 25 m
+// The tier: 1-5, or 0 for none. Any other value is kept as it was read, so problems() can report it.
+const irradiatedTier = (x) => (x.irradiated === undefined || x.irradiated === null || x.irradiated === "" ? 0 : x.irradiated);
+const irradiatedOk = (x) => { const t = irradiatedTier(x); return t === 0 || (Number.isInteger(t) && t >= 1 && t <= 5); };
+const irradiatedMsg = "Irradiated: choose None or a tier from 1 to 5";
+function irradiatedOptions(x) {
+  const t = irradiatedTier(x);
+  const bad = irradiatedOk(x) ? "" : `<option value="" selected>Invalid: ${esc(String(t))}</option>`;
+  return bad + `<option value="0"${irradiatedOk(x) && t === 0 ? " selected" : ""}>None</option>` +
+    IRR_NAMES.map((n, i) => `<option value="${i + 1}"${irradiatedOk(x) && t === i + 1 ? " selected" : ""}>${i + 1} ${n}</option>`).join("");
+}
+// A changed tier changes the quest's signed bytes: its quest signature goes, so it must be signed again (as a faction).
+function setQuestIrradiated(q, tier) {
+  q.irradiated = tier;
+  if (q.ext && "questSig" in q.ext) {
+    const { questSig, ...rest } = q.ext;
+    if (Object.keys(rest).length) q.ext = rest; else delete q.ext;
+  }
+}
+
 function toEntry(q) {
   const e = {
     ...(q.ext || {}),   // keys this editor does not know (faction, authorKey, authorFp, questSig, ...) are kept as they came
@@ -1145,6 +1182,7 @@ function toEntry(q) {
   if (!(g.geo && g.code)) e.gate = g;
   if (Number(q.bonusXp) > 0) e.bonusXp = Number(q.bonusXp);
   if (q.perk) e.perk = { id: q.perk.id, name: String(q.perk.name || "").trim(), skills: [...(q.perk.skills || [])] };
+  if (irradiatedOk(q) && irradiatedTier(q)) e.irradiated = irradiatedTier(q);
   return e;
 }
 
@@ -1220,7 +1258,7 @@ function applyProjectData(d) {
   savedPack = typeof d.savedPack === "string" ? d.savedPack : null;
   savedStories = d.savedStories && typeof d.savedStories === "object" ? d.savedStories : {};
   pendingPackRenames = Array.isArray(d.pendingPackRenames) ? d.pendingPackRenames : [];
-  pendingPackRemovals = Array.isArray(d.pendingPackRemovals) ? d.pendingPackRemovals : [];
+  pendingPackRemovals = cleanRemovals(d.pendingPackRemovals);
   phoneSeen = d.phoneSeen && typeof d.phoneSeen === "object" ? d.phoneSeen : {};
   selected = Number.isInteger(d.selected) && d.selected < quests.length ? d.selected : (quests.length ? 0 : null);
 }
@@ -1458,6 +1496,10 @@ function renderMarkers() {
   const doneOnPhone = new Set(overview.filter((o) => o.completed).map((o) => o.id));
   shownQuests().forEach(([q, i, pack]) => {
     const tip = esc((q.title || q.id) + (pack !== packName ? " (" + (pack || "untitled") + ")" : ""));
+    const tier = irradiatedOk(q) ? irradiatedTier(q) : 0;
+    if (tier && Number.isFinite(Number(q.lat)) && Number.isFinite(Number(q.lng))) {
+      L.circle([q.lat, q.lng], { radius: IRR_ZONE_M, color: IRR_COLORS[tier - 1], weight: 1, fillOpacity: 0.12, interactive: false }).addTo(markers);
+    }
     const m = doneOnPhone.has(q.id)
       ? L.marker([q.lat, q.lng], { icon: L.divIcon({ className: "doneIcon", html: "<div class=\"doneMark\">&#10003;</div>", iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(markers)
       : (() => {
@@ -1561,7 +1603,10 @@ function gateIcon(fill, sealed, sel) {
 function renderGateMarkers() {
   gates.filter(gateReadable).filter((g) => Number.isFinite(g.lat) && Number.isFinite(g.lng)).forEach((g) => {
     const sel = g.id === selectedGate, color = markerColor(sel, true);
-    L.circle([g.lat, g.lng], { radius: Number(g.radiusM) || GATE_DEFAULT_RADIUS_M, color, weight: 1, dashArray: "3 3", fillOpacity: 0.1, interactive: false }).addTo(markers);
+    const tier = irradiatedOk(g) ? irradiatedTier(g) : 0;
+    const zone = tier ? { radius: Math.max(Number(g.radiusM) || 0, IRR_ZONE_M), color: IRR_COLORS[tier - 1] }
+      : { radius: Number(g.radiusM) || GATE_DEFAULT_RADIUS_M, color };
+    L.circle([g.lat, g.lng], { ...zone, weight: 1, dashArray: "3 3", fillOpacity: 0.1, interactive: false }).addTo(markers);
     gateQuests(g).filter((q) => gateBefore(q)).forEach((q) => {
       L.polyline([[g.lat, g.lng], [q.lat, q.lng]], { color, weight: 1.5, dashArray: "4 6", interactive: false }).addTo(markers);
     });
@@ -1638,6 +1683,9 @@ function renderGateForm() {
       <div class="winBox tabPanel" data-tab="completion" style="${formTab === 'completion' ? '' : 'display:none'}">
         ${field("Radius (m)", "g_radius", g.radiusM, "number", 'min="1" max="' + GATE_MAX_RADIUS_M + '" step="1"')}
         <label style="margin-top:8px"><input id="g_sealed" type="checkbox" ${g.sealed ? "checked" : ""} style="width:auto"> Sealed (geolocked)</label>
+        <label class="secTitle" for="g_irr">IRRADIATED</label>
+        <select id="g_irr">${irradiatedOptions(g)}</select>
+        <div class="muted">Radiation is strongest at the gate and falls to zero at the zone's edge (at least 25 m). Older phones ignore this and keep the gate open.</div>
         <div class="muted">${g.sealed
           ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery."
           : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery."}</div>
@@ -1679,6 +1727,7 @@ function renderGateForm() {
   $("g_lng").onchange = () => { g.lng = Number($("g_lng").value); changed(); };
   $("g_radius").oninput = () => { g.radiusM = Number($("g_radius").value); changed(); };
   $("g_sealed").onchange = () => { g.sealed = $("g_sealed").checked; renderGateForm(); changed(); };
+  $("g_irr").onchange = () => { g.irradiated = Number($("g_irr").value); changed(); };
   document.querySelectorAll(".g_unopen").forEach((el) => el.onclick = () => {
     g.opens = g.opens.filter((x) => x !== el.dataset.id);
     renderGateForm(); changed();
@@ -1892,6 +1941,9 @@ function renderForm() {
       <label class="secTitle" for="f_faction">FACTION</label>
       <select id="f_faction"${isMineQuest(q) ? "" : " disabled"}>${factionOptions(factionOf(q))}</select>
       <div class="muted">${isMineQuest(q) ? "Shared with everyone, but only members of the faction see it. Not secret: it only filters. Needs a phone that supports factions." : "Only the author can change the faction."}</div>
+      <label class="secTitle" for="f_irr">IRRADIATED</label>
+      <select id="f_irr"${isMineQuest(q) ? "" : " disabled"}>${irradiatedOptions(q)}</select>
+      <div class="muted">Radiation is strongest at the spot and falls to zero at 25 m. Tier 5 blocks gate entry while the player's rads are high. Older phones ignore this and show the quest as normal.</div>
       ${questRewardHtml(q)}
       </div>
       <div class="winBox tabPanel" data-tab="availability" style="${formTab === 'availability' ? '' : 'display:none'}">
@@ -1939,6 +1991,11 @@ function bindForm() {
     setQuestFaction(cur, id);
     el.innerHTML = factionOptions(id); el.value = id;
     renderList(); refreshProblems(); renderPackState();
+  };
+  if ($("f_irr")) $("f_irr").onchange = () => {
+    const cur = quests[selected];
+    setQuestIrradiated(cur, Number($("f_irr").value));
+    renderMarkers(); renderList(); refreshProblems(); renderPackState();
   };
   bindQuestGateAndReward(q());
   // Checkpoint: changes only on Enter. The quest takes the new number and the quest that had it takes this one's
@@ -3516,7 +3573,7 @@ function winFromRule(r) {
 // The quest keys this editor owns. Any other key of an entry travels along untouched in q.ext (spec: preserve unknown
 // keys, never rewrite or drop a faction value). "code" and "pack" are never carried over.
 const ENTRY_KEYS = new Set(["id", "title", "description", "author", "authorId", "researchNotes", "lat", "lng", "difficulty",
-  "terrain", "secretHash", "chainId", "chainIndex", "windowRule", "journey", "fixAccuracy", "gate", "bonusXp", "perk", "code", "pack"]);
+  "terrain", "secretHash", "chainId", "chainIndex", "windowRule", "journey", "fixAccuracy", "gate", "bonusXp", "perk", "irradiated", "code", "pack"]);
 function extraKeysOf(entry) {
   const ext = {};
   Object.keys(entry).forEach((k) => { if (!ENTRY_KEYS.has(k)) ext[k] = entry[k]; });
@@ -3544,6 +3601,7 @@ function packFromPackObject(pack, label) {
       toleranceHours: p.windowRule.moon.toleranceHours ?? 0, night: p.windowRule.moon.night ?? true } : null,
     fixAccuracy: p.fixAccuracy ?? "",
     bonusXp: Number(p.bonusXp) || 0,
+    irradiated: p.irradiated === undefined ? 0 : p.irradiated,   // kept as read: an invalid tier is reported, not exported
     ...(extraKeysOf(p) ? { ext: extraKeysOf(p) } : {}),
     perk: p.perk && typeof p.perk === "object" ? { id: p.perk.id || newPerkId(), name: p.perk.name || "", skills: Array.isArray(p.perk.skills) ? [...p.perk.skills] : [] } : null
   }));
@@ -4056,6 +4114,7 @@ function renderRoute() {
 // The route is worked out from the cache when it is known. One storyline at a time. var: refreshAll can run before
 // this part of the script has run.
 var measureTimer = null, measuring = false, measureText = "", journeyBaseline = {};
+let signInProgress = false;   // journeys are not measured while the phone signs: they would change the signed content
 function storySig(id) {
   return storylineQuests(id).map((q) => q.id + "@" + (spotted(q) ? q.lat.toFixed(6) + "," + q.lng.toFixed(6) : "-")).join(";");
 }
@@ -4074,12 +4133,14 @@ function scheduleMeasure() {
   measureTimer = setTimeout(measureAllJourneys, 1500);
 }
 async function measureAllJourneys() {
+  // a signed pack is complete: its journeys are not measured again (an edit clears the signature, and measuring resumes)
+  if (signInProgress || packMeta.sig) return;
   if (measuring) { scheduleMeasure(); return; }
   const todo = [...new Set(quests.map((q) => q.chainId).filter(isStoryId))].filter((id) => journeyBaseline[id] !== storySig(id));
   // the walk from an entry gate to the quest it opens (or its storyline's first checkpoint): measured when missing
   const gateLegs = quests.filter((q) => gateBefore(q) && spotted(q) && !journeyFor(q));
   if (!todo.length && !gateLegs.length) return;
-  measuring = true;
+  measuring = true; updateLoading();
   let done = 0;
   try {
     for (const id of todo) {
@@ -4105,7 +4166,7 @@ async function measureAllJourneys() {
   } catch (err) {
     setMeasureText("Journeys not measured: " + err.message);
   } finally {
-    measuring = false;
+    measuring = false; updateLoading();
   }
   renderRoute();   // the route panel shows the new journeys
 }
@@ -4205,7 +4266,17 @@ const pinBox = () => $(PHONE_APP ? "appPin" : "phonePin");
 // The laptop app's phone address, saved in this browser; the phone-served page always uses its own origin.
 function phoneBase() { return PHONE_APP ? (localStorage.getItem("pdPhoneBase") || "") : ""; }
 
+// Shows "Loading" in the top bar while the phone is being asked for data, or journeys are measured.
+let pendingCalls = 0;
+// The label stays in place (no layout shift): it is shown or hidden with visibility, not with display.
+function updateLoading() { const el = $("loadingNote"); if (el) el.classList.toggle("on", pendingCalls > 0 || measuring); }
 async function phoneFetch(path, opts = {}) {
+  pendingCalls++; updateLoading();
+  try { return await phoneFetchCall(path, opts); } finally { pendingCalls--; updateLoading(); }
+}
+async function phoneFetchCall(path, opts = {}) {
+  const allow = opts.allow || [];   // statuses the caller reads itself (not an error here)
+  delete opts.allow;
   opts.headers = Object.assign({ "X-Pin": sessionStorage.getItem("pdPin") || "" }, opts.headers || {});
   const unreachable = () => { const err = new Error("phone not reachable"); err.network = true; return err; };
   let r;
@@ -4219,7 +4290,7 @@ async function phoneFetch(path, opts = {}) {
   }
   if (r.status === 401) { const e = new Error("PIN required"); e.needPin = true; throw e; }
   if (r.status === 429) { const e = new Error("too many wrong PINs, wait a minute"); e.locked = true; throw e; }
-  if (!r.ok) throw new Error("phone refused the request (" + r.status + ")");
+  if (!r.ok && !allow.includes(r.status)) throw new Error("phone refused the request (" + r.status + ")");
   return r;
 }
 
@@ -4233,7 +4304,7 @@ function setChip(state) {
   // green when connected, red when not (connecting stays plain)
   $("phoneStatus").className = state === "CONNECTED" ? "good" : state === "" ? "" : "bad";
   const online = state === "CONNECTED";
-  ["syncBtn", "phoneGet"].forEach((id) => { $(id).disabled = !online; });
+  ["syncBtn", "phoneGet", "idBackup", "idRestore"].forEach((id) => { $(id).disabled = !online; });
   $("phoneNews").hidden = !online || !phoneNews.length;   // the phone's news only while connected
   if (PHONE_APP) {   // the connect button turns into Disconnect (red) while connected
     $("appConnect").textContent = online ? "Disconnect" : "Connect";
@@ -4477,7 +4548,17 @@ function collectionName() { return packName || defaultPackName(); }
 // Deleted quests and storylines are remembered here and removed from the phone at the next SYNC.
 let pendingDeletes = { quests: [], storylines: [] };
 let syncedSnapshot = null;   // the editor's pack as it last matched the phone (null = not known)
-function packSnapshot() { try { const { sig, published, author, ...rest } = buildPack(false, true); return JSON.stringify(sortKeys(rest)); } catch (e) { return null; } }
+// questSig is left out: it is made by signing, not edited by the author, so signing does not count as an edit.
+// Signing diagnostics: each step goes to signing.log in the app's logs folder (hashes and lengths, not the pack's content).
+function signLog(event, data = {}) {
+  const line = new Date().toISOString() + " " + event + " " + JSON.stringify(data);
+  try { if (window.pdApp && window.pdApp.log) window.pdApp.log(line); } catch (err) { /* logging never blocks */ }
+  console.log(line);
+}
+const logHash = (text) => (text === null || text === undefined ? "none" : sha256Hex(String(text)).slice(0, 16));
+const logSigHead = (s) => (s ? String(s).slice(0, 12) : "none");
+const logQuestSigs = (p) => (p && Array.isArray(p.quests) ? p.quests.filter((q) => q.questSig).length : 0);
+function packSnapshot() { try { const { sig, published, author, ...rest } = buildPack(false, true); return JSON.stringify(sortKeys(rest), (k, v) => (k === "questSig" ? undefined : v)); } catch (e) { return null; } }
 function unsynced() {
   const count = pendingDeletes.quests.length + pendingDeletes.storylines.length;
   const current = packSnapshot();
@@ -4570,6 +4651,8 @@ function saveLocally(what) {
 // ---- packs in the project. The active pack is the one being edited: its quests and storylines are the ones in the
 // editor. The other packs wait in the project. Every quest records its pack; a storyline belongs to one pack. ----
 let pendingPackRenames = [], pendingPackRemovals = [];   // made in the editor, applied on the phone at the next SYNC
+// A removal needs a pack name: the phone answers 400 to an empty one, so "" is never queued (and old queues are cleaned).
+const cleanRemovals = (list) => (Array.isArray(list) ? list.filter((n) => typeof n === "string" && n.trim() !== "") : []);
 function packNamesAll() { return [...new Set([packName, ...Object.keys(projectPacks)])]; }
 // Makes {name} the active pack (an empty pack if the project has no pack of that name yet).
 function activatePack(name) {
@@ -4614,6 +4697,7 @@ function projectState() {
 function restoreProjectState(s) {
   ({ projectName, packName, quests, storyNames, gates, selected, pendingDeletes, syncedSnapshot, savedPack, savedStories,
     projectPacks, pendingPackRenames, pendingPackRemovals, packNotes, packMeta, phoneSeen } = s);
+  pendingPackRemovals = cleanRemovals(pendingPackRemovals);
   selectedGate = null;
 }
 
@@ -4740,6 +4824,58 @@ function renderPhoneNews() {
   });
 }
 // Get from phone: the active pack, replaced by the phone's version (asks first when it has changes not on the phone).
+// ---- phone ID backup and restore (docs/handoff-identity-backup-2026-12-24.md). The passphrase is typed on the phone
+// only: this code never asks for, stores or sends it. The backup text is saved and sent unchanged, never parsed. ----
+const ID_BACKUP_PREFIX = "PIPIDBACKUP1:";
+const ID_POLL_MS = 2500, ID_POLL_LIMIT_MS = 6 * 60 * 1000;
+let idRestoring = false;
+
+$("idBackup").onclick = async () => {
+  let r;
+  try { r = await phoneFetch("/api/identity-backup", { allow: [404] }); } catch (err) { setStatus(err.message); return; }
+  if (r.status === 404) {
+    setStatus("No backup is ready. On the phone, tap BACK UP MY ID and type a passphrase there, then press Back up phone ID again (within 5 minutes).");
+    return;
+  }
+  const text = await r.text();
+  saveFile("identity-backup-" + (phonePid || "PID-UNKNOWN") + ".piqid", text, "text/plain");
+  setStatus("Phone ID backup saved. Keep the file safe: restoring it needs the passphrase you typed on the phone.");
+};
+
+$("idRestore").onclick = () => { if (!idRestoring) $("idFile").click(); };
+$("idFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const text = await file.text();
+  if (!text.startsWith(ID_BACKUP_PREFIX)) { setStatus("That is not a phone ID backup: it should start with " + ID_BACKUP_PREFIX + "."); return; }
+  let r;
+  try {
+    r = await phoneFetch("/api/identity-restore", { method: "POST", headers: { "Content-Type": "text/plain" }, body: text, allow: [400, 409] });
+  } catch (err) { setStatus(err.message); return; }
+  if (r.status === 400) { setStatus("The phone says this file is not a backup."); return; }
+  if (r.status === 409) { setStatus("The phone already has an ID. Delete it on the phone first, then restore again."); return; }
+  setStatus("Restore started. Type the passphrase on the phone.");
+  pollIdRestore();
+};
+
+// Polls the phone until the restore ends (restored, cancelled, refused or expired), or after 6 minutes.
+async function pollIdRestore() {
+  idRestoring = true;
+  const until = Date.now() + ID_POLL_LIMIT_MS;
+  try {
+    while (Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, ID_POLL_MS));
+      let status;
+      try { status = String((await (await phoneFetch("/api/identity-restore")).json()).status || ""); }
+      catch (err) { setStatus("Restore: " + err.message); return; }
+      setStatus("Restore: " + status);
+      if (/^(restored|cancelled|refused|expired)\b/.test(status)) return;
+    }
+    setStatus("Restore: no answer from the phone after 6 minutes. Check the phone's screen.");
+  } finally { idRestoring = false; }
+}
+
 $("phoneGet").onclick = () => {
   if (phoneState !== "CONNECTED") { setStatus("Connect the phone first, then Get from phone."); return; }
   if (!phonePacks.includes(packName)) { setStatus("\"" + (packName || "(untitled)") + "\" is not on the phone yet: SYNC sends it."); return; }
@@ -4788,7 +4924,7 @@ $("phoneRename").onclick = async () => {
 // Deletes the active pack from the project. SYNC removes it from the phone too.
 $("phoneRemove").onclick = () => {
   if (!confirm("Delete the pack \"" + (packName || "(untitled)") + "\" from the project? SYNC removes it from the phone too.")) return;
-  pendingPackRemovals.push(packName);
+  if (packName.trim()) pendingPackRemovals.push(packName);   // an untitled pack has no name on the phone to remove
   const next = Object.keys(projectPacks)[0];
   activatePack(next !== undefined ? next : "");   // takes the next pack without keeping this one
   refreshAll();
@@ -4877,49 +5013,102 @@ function checkSignature() {
   if (!packMeta.sig) return;
   if (packMeta.signedContent === null) { packMeta.signedContent = packSnapshot(); return; }   // just loaded: this is the signed content
   if (packSnapshot() === packMeta.signedContent) return;
+  signLog("unlock", { sig: logSigHead(packMeta.sig), signed: logHash(packMeta.signedContent), now: logHash(packSnapshot()) });
   packMeta = { ...packMeta, sig: "", published: false, signedContent: null, verify: "UNSIGNED", qs: null };
   stripQuestSigs();   // an unpublished pack carries no quest signatures
   setStatus("Edited after signing: the signature is cleared. Sign the pack again when it is ready.");
 }
+// The pack exactly as it is sent to the phone. SYNC sends this object and signing signs it, so the two cannot drift
+// apart: development notes and research notes are left out, the name is the collection name, each readable sealed
+// gate carries its author copy, and the published flag is set when published. The phone's check fails otherwise.
+async function wirePack(published) {
+  await ensureSeals();
+  const p = buildPack(true);
+  delete p.notes;
+  p.quests.forEach((e) => { delete e.researchNotes; });
+  p.name = collectionName();
+  if (published) p.published = true; else delete p.published;   // the flag is inside the signed bytes
+  attachPlainCopies(p);
+  return p;
+}
+// Adds the author copy to each readable sealed gate of a pack (the gate, its quests and storylines). SYNC and signing use it.
+function attachPlainCopies(pack) {
+  (pack.gates || []).forEach((r) => {
+    const g = gates.find((x) => x.id === r.id);
+    if (r.sealed && g && gateReadable(g)) r.plain = gateContent(g);
+  });
+}
+// Signing blocks background journey measuring. If the pack ends up unsigned (a failed sign or an edit), measuring resumes.
 async function signPack(published = false) {
+  try { await signPackNow(published); } finally { signInProgress = false; if (!packMeta.sig) scheduleMeasure(); }
+}
+async function signPackNow(published = false) {
   if (packMeta.testing) { setStatus("A testing pack cannot be signed. Uncheck Testing first."); return; }
   if (!phonePid) { setStatus("Connect to the phone first: its PID is the author identity."); return; }
+  signLog("sign:start", { published, quests: quests.length, locked: !!packMeta.sig });
   // the player ID in quests and author is the PUBLIC ID (a quest's authorId travels to every phone); old private IDs are rewritten
   if (!actAs) quests.forEach((q) => { if (isMineQuest(q) && q.authorId !== phonePid) q.authorId = phonePid; });
   stripQuestSigs();   // quest signatures are made fresh, after the entries are final
-  let pack;
-  try { await ensureSeals(); pack = buildPack(true); } catch (err) { setStatus("Cannot sign yet: " + err.message); return; }
-  if (published) pack.published = true; else delete pack.published;   // the flag is inside the signed bytes
+  try { await ensureSeals(); buildPack(true); } catch (err) { setStatus("Cannot sign yet: " + err.message); return; }   // every quest and gate is checked first
+  // journeys are measured into the quests in the background: let that finish, so the signed bytes are the final ones
+  clearTimeout(measureTimer);
+  await measureAllJourneys();
+  while (measuring) await new Promise((r) => setTimeout(r, 200));
+  // the content as it is before any wait: an edit made while the phone signs means the signature covers older bytes
+  const startSnap = packSnapshot();
+  signInProgress = true;   // no journey measuring from here until signPack ends
   // the phone's public key goes into the signed bytes (author.key, author.fp); the private key never leaves the phone
   let key = "", fp = "", sig = "", note = "";
-  pack.author = { name: phoneCallsign, pid: phonePid };
+  let pack = null;
   try {
     const k = await (await phoneFetch("/api/signing-key")).json();
     key = k.key; fp = k.fp;
-    pack.author.key = key; pack.author.fp = fp;
-    if (published) {   // every quest first, then the pack signature (it covers every questSig)
+    if (published) {   // every quest first, also those inside sealed gates; the pack signature covers their signatures
+      const label = packName || "Quest pack";   // the name the pack is sent under (buildPack's name)
+      let current = null;   // the quest being signed, named in a failure message
       try {
-        for (const e of pack.quests) {
-          const r = await (await phoneFetch("/api/sign-quest", { method: "POST", headers: { "Content-Type": "text/plain" }, body: questBytes(questWire(e, pack.name, key, fp)) })).json();
-          e.questSig = r.sig;
-          const q = quests.find((x) => x.id === e.id);
-          if (q) q.ext = { ...(q.ext || {}), questSig: r.sig };
+        for (const q of quests) {
+          current = q;
+          const e = toEntry(q); delete e.researchNotes;   // the entry as SYNC sends it
+          const r = await (await phoneFetch("/api/sign-quest", { method: "POST", headers: { "Content-Type": "text/plain" }, body: questBytes(questWire(e, label, key, fp)) })).json();
+          if (!r.sig) throw new Error("the phone returned no signature");
+          q.ext = { ...(q.ext || {}), questSig: r.sig };
         }
       } catch (err) {
-        if (!/\(404\)/.test(err.message)) { stripQuestSigs(); setStatus("Signing the quests failed: " + err.message + " (nothing was signed)."); return; }
-        pack.quests.forEach((e) => delete e.questSig); stripQuestSigs();
+        if (!/\(404\)/.test(err.message)) {
+          stripQuestSigs();
+          const failed = current ? (current.title || current.id) : "";
+          signLog("sign:quest-fail", { quest: failed, err: err.message });
+          setStatus("Publish stopped" + (failed ? " at the quest \"" + failed + "\"" : "") + ": " + err.message + ". Nothing was signed or published; the pack stays as it was.");
+          return;
+        }
+        stripQuestSigs();
         note += " The phone is too old to sign quests: they stay on this phone and cannot travel (update the phone app).";
       }
     }
+    pack = await wirePack(published);
+    pack.author = { name: phoneCallsign, pid: phonePid, key, fp };
     sig = (await (await phoneFetch("/api/sign", { method: "POST", headers: { "Content-Type": "text/plain" }, body: signedBytes(pack) })).json()).sig;
   } catch (err) {
     if (err.network || err.needPin || err.locked || !/\(404\)/.test(err.message)) { setStatus("Signing failed: " + err.message); return; }
     // the phone has no signing endpoint yet: a development signature (never publishable, no key)
-    key = ""; fp = ""; pack.author = { name: phoneCallsign, pid: phonePid };
+    key = ""; fp = "";
+    try { pack = await wirePack(published); } catch (e2) { setStatus("Signing failed: " + e2.message); return; }
+    pack.author = { name: phoneCallsign, pid: phonePid };
     sig = "dev:" + sha256Hex(signedBytes(pack));
     note = " DEV signature: the phone cannot sign yet, so this pack cannot be published.";
   }
-  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, key, fp, published: !!published && !!key, testing: false, signedContent: packSnapshot(), verify: key ? "VERIFIED" : "DEV", qs: null };
+  signLog("sign:signed", { sig: logSigHead(sig), signedBytes: signedBytes(pack).length, bytesSha: logHash(signedBytes(pack)), questSigs: logQuestSigs(pack), dev: !key, published });
+  if (packSnapshot() !== startSnap) {   // edited while the phone was signing: the signature would cover older bytes
+    signLog("sign:abort-edit", { start: logHash(startSnap), now: logHash(packSnapshot()) });
+    packMeta = { ...packMeta, sig: "", published: false, signedContent: null, verify: "UNSIGNED", qs: null };   // an earlier signature no longer matches: the pack is unsigned
+    stripQuestSigs();
+    refreshAll();
+    setStatus("Edited while signing: nothing was signed. Sign the pack again when it is ready.");
+    return;
+  }
+  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, key, fp, published: !!published && !!key, testing: false, signedContent: startSnap, verify: key ? "VERIFIED" : "DEV", qs: null };
+  signLog("sign:done", { locked: !!packMeta.sig, published: packMeta.published, sig: logSigHead(sig) });
   if (key && published) { packMeta.qs = await verifyQuestSigs(pack); if (packMeta.qs.bad) note += " WARNING: " + packMeta.qs.bad + " quest signature(s) do not verify."; }
   refreshAll();
   setStatus((published ? "Published and signed again as " : "Signed as ") + phoneCallsign + " (locked)." + (packMeta.qs && packMeta.qs.signed ? " " + packMeta.qs.signed + " quest(s) signed." : "") + note);
@@ -5082,17 +5271,10 @@ async function syncToPhone() {
       if (quests.some(factionOf) && !phoneFeatures.includes("factions")) {
         throw new Error("the pack \"" + (name || "(untitled)") + "\" has faction quests, and this phone's PipDroid does not know factions yet: update the phone app first");
       }
-      await ensureSeals();
-      const pack = buildPack();
-      // the author's own phone also keeps the readable copy of each sealed gate (for Get from phone); the phone never
-      // passes it on (docs/entry-gates.md, "Author copy")
-      (pack.gates || []).forEach((r) => {
-        const g = gates.find((x) => x.id === r.id);
-        if (r.sealed && g && gateReadable(g)) r.plain = gateContent(g);
-      });
-      delete pack.notes;   // development notes stay in unpublished packs: never sent to the phone or gossiped
-      pack.quests.forEach((q) => { delete q.researchNotes; });   // research notes stay with the author's files
-      pack.name = collectionName();
+      // the same object the signature covers (wirePack): notes stay out, the author copy of sealed gates goes along
+      const pack = await wirePack(!!packMeta.published);
+      const body = JSON.stringify(pack);
+      signLog("sync:body", { name: name, bytes: body.length, bodySha: logHash(body), sig: logSigHead(pack.sig), published: pack.published === true, questSigs: logQuestSigs(pack), locked: !!packMeta.sig });
       const res = await phoneUpsert(pack);
       added += res.added; updated += res.updated; rejected += res.invalid;
       syncedSnapshot = packSnapshot();

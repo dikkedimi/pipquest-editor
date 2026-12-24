@@ -8,5 +8,6 @@ contextBridge.exposeInMainWorld("pdApp", {
     method: opts.method,
     headers: opts.headers,
     body: opts.body
-  })
+  }),
+  log: (line) => ipcRenderer.invoke("pd:log", line)   // signing diagnostics (see main.js)
 });
