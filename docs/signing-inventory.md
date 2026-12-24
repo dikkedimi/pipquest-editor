@@ -3,13 +3,13 @@
 Sources: the phone repo's `docs/follower-handoff-ios-2026-12-24.md` (section 3, the pack signing problem), the editor's
 `docs/pack-factions-and-signing.md` (draft), `PROJECT.md`, and the editor code on `main`. Checked, not guessed:
 the editor has no per-quest signature (`questSig` is not in any file), and when a signed file is loaded the editor
-does not check the signature (`quest-editor/index.html`, the comment "its signature is not checked").
+does not check the signature (`quest-editor/index.html` on `main`; on `dev` it is checked: see A1).
 
 ## A. Editor (this repo)
 
 | # | Item | Where | Status |
 |---|---|---|---|
-| A1 | Per-quest `questSig` on export. Without it a quest in a pack cannot travel, even when the pack verifies. LEAD confirmed it is needed. | export path, `quest-editor/index.html` | not built |
+| A1 | Per-quest `questSig` on export. **Correction (2026-12-24):** this is built on `dev` (`questWire`, the questSig check on load, questSig removed on any edit so the quest must be re-signed). It is missing only on `main`, which I checked first. Android has the same design. | `quest-editor/index.html` on `dev` | built on dev |
 | A2 | Empty pack name: an untitled pack is queued with `packName ""`, and the server answers 400 on removal. Never queue an empty name; ask for one. | pack create / remove | not built |
 | A3 | A signed file is taken as signed on load, without a check. Verify the pack signature on load and show the result. | load path, around `packMeta.signedContent` | not built |
 | A4 | Sign button also needs the phone's key (open question in PROJECT.md). Publish already goes red when the phone is not connected. | top bar | open decision |
