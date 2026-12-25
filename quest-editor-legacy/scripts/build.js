@@ -75,6 +75,8 @@ html = html.replace("</style>", `  /* legacy build: flex gap fallback */
   #topbar > *, #side .group > *, #side .bar > *, #mapBar > *, #formBar > *, #phoneTop .connRow > * { margin: 2px 3px; }
   /* old flexbox: column children must not shrink below their content (rows overlapped) */
   #side > *, #formCol > *, #right > * { flex-shrink: 0; }
+  /* old flexbox: the form's check notice takes a full-width row; without a width it pushed the quest and gate forms right */
+  #form > .msg { width: 100%; flex: 0 0 100%; flex-shrink: 0; }
   #mapBar #search { overflow: hidden; } #mapBar #search input { min-width: 0; width: 100%; }
   /* native iOS 12 dropdown look off; the map tint per tile (old WebKit ignores a filter on the 3D tile pane) */
   body.pipboy select { -webkit-appearance: none; appearance: none; padding-right: 6px; }

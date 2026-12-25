@@ -118,6 +118,9 @@ window.addEventListener("unhandledrejection", function(e) {
   body.pipboy #topbar .saveDivider { border-right-color: var(--fg); }
   /* the status strip is as wide as the map: it starts where the left column ends */
   #topbar #status { flex: 0 0 calc(100% - 270px); margin-left: 270px; min-height: 1.2em; text-align: center; }
+  /* loading label: always in the top bar's bottom-right corner, shown while the phone is asked or journeys are measured */
+  #topbar #loadingNote { position: absolute; right: 10px; bottom: 4px; font-size: 12px; font-weight: 600; visibility: hidden; }
+  #topbar #loadingNote.on { visibility: visible; }
   #wrap { display: flex; flex: 1; min-height: 0; width: 100%; }
   #side { width: 270px; border-right: 1px solid #ccc; display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
   #side .bar { padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #ccc; }
@@ -501,6 +504,8 @@ window.addEventListener("unhandledrejection", function(e) {
   #topbar > *, #side .group > *, #side .bar > *, #mapBar > *, #formBar > *, #phoneTop .connRow > * { margin: 2px 3px; }
   /* old flexbox: column children must not shrink below their content (rows overlapped) */
   #side > *, #formCol > *, #right > * { flex-shrink: 0; }
+  /* old flexbox: the form's check notice takes a full-width row; without a width it pushed the quest and gate forms right */
+  #form > .msg { width: 100%; flex: 0 0 100%; flex-shrink: 0; }
   #mapBar #search { overflow: hidden; } #mapBar #search input { min-width: 0; width: 100%; }
   /* native iOS 12 dropdown look off; the map tint per tile (old WebKit ignores a filter on the 3D tile pane) */
   body.pipboy select { -webkit-appearance: none; appearance: none; padding-right: 6px; }
@@ -555,6 +560,11 @@ window.addEventListener("unhandledrejection", function(e) {
         <input id="appPin" class="appOnly" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="PIN (4 digits)" hidden>
         <button id="syncBtn" type="button" disabled>Sync</button>
       </div>
+      <div class="group connRow">
+        <button id="idBackup" type="button" disabled title="Save the phone's ID (its signing key) to a file. First tap BACK UP MY ID on the phone and type a passphrase there.">Back up phone ID</button>
+        <button id="idRestore" type="button" disabled title="Restore the phone's ID from a backup file. The passphrase is typed on the phone, never here.">Restore phone ID</button>
+        <input type="file" id="idFile" accept=".piqid,text/plain" hidden>
+      </div>
     </div>
     <a id="coffee" href="https://buymeacoffee.com/grootger" target="_blank" rel="noopener">Buy me a coffee</a>
     </div>
@@ -569,6 +579,7 @@ window.addEventListener("unhandledrejection", function(e) {
       <select id="themeSel" title="Colour theme"><option value="green">Green</option><option value="amber">Amber</option><option value="blue">Blue</option><option value="mono">Mono</option></select></div>
     <input type="file" id="projectFile" accept="application/json,.piq,.json" hidden>
     <input type="file" id="file" accept="application/json,.paq,.json" hidden>
+    <div class="muted" id="loadingNote" title="The editor is waiting for the phone or measuring journeys">Loading data...</div>
     
   </div>
 <div id="mergeBox" hidden><div class="askInner">
@@ -600,8 +611,8 @@ window.addEventListener("unhandledrejection", function(e) {
     </div>
     <div class="checkRow">
       <label class="check" title="Test content: cannot be signed or published. Unlock the pack to change it."><input type="checkbox" id="packTesting"> Testing</label>
-      <label class="check" title="Sign with the phone's key (locks the pack). Uncheck to unlock (author only)."><input type="checkbox" id="packSigned"> Sign</label>
-      <label class="check" title="Publish: the phone may pass this pack on. Needs a signature; not for testing packs."><input type="checkbox" id="packPublished"> Publish</label>
+      <label class="check" title="Sign the pack with the phone's key and lock it. Quests are not signed here: Publish signs every quest too. Uncheck to unlock (author only)."><input type="checkbox" id="packSigned"> Sign</label>
+      <label class="check" title="Publish: signs every quest and the pack with the phone's key, then lets the phone pass the pack on. Needs Sign first; not for testing packs."><input type="checkbox" id="packPublished"> Publish</label>
       <button id="packCopyAsMe" type="button" hidden title="This pack belongs to another author. Save an unsigned copy under your identity (the original stays as it is).">Save a copy as me</button>
       <button id="packUpgrade" type="button" hidden title="A legacy pack: sign it under your phone's key. The file as it is now is saved first.">Upgrade pack</button>
       <button id="phoneRemove" type="button" class="dangerSmall">Delete</button>
@@ -897,7 +908,8 @@ function blankGate(lat, lng) {
     opens: [],
     seal: null,
     win: { dates: "", time: null, weekdays: [], sun: null, season: null },
-    moon: null
+    moon: null,
+    irradiated: 0
   };
 }
 const gateReadable = (g) => !g.raw;
@@ -954,6 +966,7 @@ function gateProblems(g) {
   if (!(g.lat >= -90 && g.lat <= 90 && g.lng >= -180 && g.lng <= 180)) out.push("The gate needs a spot on the map");
   if (!(g.radiusM >= 1 && g.radiusM <= GATE_MAX_RADIUS_M)) out.push("Gate radius: 1 to " + GATE_MAX_RADIUS_M + " m");
   out.push(...winProblems(g));
+  if (!irradiatedOk(g)) out.push(irradiatedMsg);
   if (!g.opens.length || g.opens.length > GATE_MAX_OPENS) out.push("A gate opens 1 to " + GATE_MAX_OPENS + " quests or storylines");
   const known = /* @__PURE__ */ new Set([...quests.map((q) => q.id), ...storyIdsIn(quests)]);
   if (g.opens.some((id) => !known.has(id))) out.push("A gate can only open quests and storylines of its own pack");
@@ -1034,15 +1047,19 @@ function gateCore(g) {
   const core = { name: g.name.trim(), lat: g.lat, lng: g.lng, radiusM: Number(g.radiusM), opens: [...g.opens] };
   const rule = windowRuleOf(g);
   if (rule) core.windowRule = rule;
+  if (irradiatedOk(g) && irradiatedTier(g)) core.irradiated = irradiatedTier(g);
   return core;
 }
 function gateRecord(g, snapshot = false) {
   if (!gateReadable(g)) return g.raw;
   if (!g.sealed) return { id: g.id, ...gateCore(g) };
-  if (snapshot) return { id: g.id, sealedContent: gatePrint(g) };
+  if (snapshot) return { id: g.id, sealedContent: JSON.parse(gatePrint(g)) };
   if (!g.seal || g.seal.print !== gatePrint(g)) throw new Error('gate "' + (g.name || g.id) + '" is not sealed yet: try again');
   const { print, ...sealed } = g.seal;
-  return { id: g.id, sealed };
+  const rec = { id: g.id, sealed };
+  if (g.gateSig && g.gateSig.print === print) rec.gateSig = g.gateSig.sig;
+  if (g.lat != null && g.lng != null) rec.spot = { lat: g.lat, lng: g.lng };
+  return rec;
 }
 function gateFromRecord(r) {
   var _a, _b, _c;
@@ -1059,6 +1076,7 @@ function gateFromRecord(r) {
     sealed: !!r.sealed,
     opens: Array.isArray(src.opens) ? [...src.opens] : [],
     seal: r.sealed ? { print: null, ...r.sealed } : null,
+    irradiated: src.irradiated === void 0 ? 0 : src.irradiated,
     win: winFromRule(wr),
     moon: (wr == null ? void 0 : wr.moon) ? { phase: wr.moon.phase || "full", toleranceHours: (_b = wr.moon.toleranceHours) != null ? _b : 0, night: (_c = wr.moon.night) != null ? _c : true } : null
   };
@@ -1146,6 +1164,7 @@ function problems(q) {
   if (!ID_RE.test(q.id)) out.push("ID must be PIP- followed by 8 uppercase hex characters");
   const gate = gateOf(q);
   if (!gate.geo && !gate.code) out.push("Pick at least one completion gate: geo checkpoint or secret code");
+  if (!irradiatedOk(q)) out.push(irradiatedMsg);
   if (gate.code && !HASH_RE.test(q.secretHash)) out.push("Set a secret code (the hash is computed from it)");
   if (!q.title.trim()) out.push("Title is required");
   if (!String(q.author || "").trim()) out.push("Author is required: the callsign on the phone");
@@ -1298,6 +1317,28 @@ function journeyWarnings() {
     }).length
   };
 }
+const IRR_NAMES = ["Faint", "Low", "Moderate", "High", "Severe"];
+const IRR_COLORS = ["#c6e48b", "#e6c84a", "#f0903a", "#e0452a", "#9b1b3a"];
+const IRR_ZONE_M = 25;
+const irradiatedTier = (x) => x.irradiated === void 0 || x.irradiated === null || x.irradiated === "" ? 0 : x.irradiated;
+const irradiatedOk = (x) => {
+  const t = irradiatedTier(x);
+  return t === 0 || Number.isInteger(t) && t >= 1 && t <= 5;
+};
+const irradiatedMsg = "Irradiated: choose None or a tier from 1 to 5";
+function irradiatedOptions(x) {
+  const t = irradiatedTier(x);
+  const bad = irradiatedOk(x) ? "" : '<option value="" selected>Invalid: '.concat(esc(String(t)), "</option>");
+  return bad + '<option value="0"'.concat(irradiatedOk(x) && t === 0 ? " selected" : "", ">None</option>") + IRR_NAMES.map((n, i) => '<option value="'.concat(i + 1, '"').concat(irradiatedOk(x) && t === i + 1 ? " selected" : "", ">").concat(i + 1, " ").concat(n, "</option>")).join("");
+}
+function setQuestIrradiated(q, tier) {
+  q.irradiated = tier;
+  if (q.ext && "questSig" in q.ext) {
+    const { questSig, ...rest } = q.ext;
+    if (Object.keys(rest).length) q.ext = rest;
+    else delete q.ext;
+  }
+}
 function toEntry(q) {
   const e = {
     ...q.ext || {},
@@ -1327,6 +1368,7 @@ function toEntry(q) {
   if (!(g.geo && g.code)) e.gate = g;
   if (Number(q.bonusXp) > 0) e.bonusXp = Number(q.bonusXp);
   if (q.perk) e.perk = { id: q.perk.id, name: String(q.perk.name || "").trim(), skills: [...q.perk.skills || []] };
+  if (irradiatedOk(q) && irradiatedTier(q)) e.irradiated = irradiatedTier(q);
   return e;
 }
 const STORE_KEY = "pipquest-editor-v1";
@@ -1435,7 +1477,7 @@ function applyProjectData(d) {
   savedPack = typeof d.savedPack === "string" ? d.savedPack : null;
   savedStories = d.savedStories && typeof d.savedStories === "object" ? d.savedStories : {};
   pendingPackRenames = Array.isArray(d.pendingPackRenames) ? d.pendingPackRenames : [];
-  pendingPackRemovals = Array.isArray(d.pendingPackRemovals) ? d.pendingPackRemovals : [];
+  pendingPackRemovals = cleanRemovals(d.pendingPackRemovals);
   phoneSeen = d.phoneSeen && typeof d.phoneSeen === "object" ? d.phoneSeen : {};
   selected = Number.isInteger(d.selected) && d.selected < quests.length ? d.selected : quests.length ? 0 : null;
 }
@@ -1714,6 +1756,10 @@ function renderMarkers() {
   const doneOnPhone = new Set(overview.filter((o) => o.completed).map((o) => o.id));
   shownQuests().forEach(([q, i, pack]) => {
     const tip = esc((q.title || q.id) + (pack !== packName ? " (" + (pack || "untitled") + ")" : ""));
+    const tier = irradiatedOk(q) ? irradiatedTier(q) : 0;
+    if (tier && Number.isFinite(Number(q.lat)) && Number.isFinite(Number(q.lng))) {
+      L.circle([q.lat, q.lng], { radius: IRR_ZONE_M, color: IRR_COLORS[tier - 1], weight: 1, fillOpacity: 0.12, interactive: false }).addTo(markers);
+    }
     const m = doneOnPhone.has(q.id) ? L.marker([q.lat, q.lng], { icon: L.divIcon({ className: "doneIcon", html: '<div class="doneMark">&#10003;</div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(markers) : (() => {
       const sel = i === selected && pack === packName;
       return L.marker([q.lat, q.lng], { icon: questIcon(markerColor(sel, true), sel ? 1.4 : 1, sel), zIndexOffset: sel ? 1e3 : 0 }).addTo(markers);
@@ -1816,7 +1862,9 @@ function gateIcon(fill, sealed, sel) {
 function renderGateMarkers() {
   gates.filter(gateReadable).filter((g) => Number.isFinite(g.lat) && Number.isFinite(g.lng)).forEach((g) => {
     const sel = g.id === selectedGate, color = markerColor(sel, true);
-    L.circle([g.lat, g.lng], { radius: Number(g.radiusM) || GATE_DEFAULT_RADIUS_M, color, weight: 1, dashArray: "3 3", fillOpacity: 0.1, interactive: false }).addTo(markers);
+    const tier = irradiatedOk(g) ? irradiatedTier(g) : 0;
+    const zone = tier ? { radius: Math.max(Number(g.radiusM) || 0, IRR_ZONE_M), color: IRR_COLORS[tier - 1] } : { radius: Number(g.radiusM) || GATE_DEFAULT_RADIUS_M, color };
+    L.circle([g.lat, g.lng], { ...zone, weight: 1, dashArray: "3 3", fillOpacity: 0.1, interactive: false }).addTo(markers);
     gateQuests(g).filter((q) => gateBefore(q)).forEach((q) => {
       L.polyline([[g.lat, g.lng], [q.lat, q.lng]], { color, weight: 1.5, dashArray: "4 6", interactive: false }).addTo(markers);
     });
@@ -1878,7 +1926,7 @@ function renderGateForm() {
   const freeStories = storyIdsIn(quests).filter((id) => !taken.has(id));
   const freeQuests = loose.filter((q) => !taken.has(q.id));
   const openLabel = openLabelOf;
-  $("form").innerHTML = '\n    <div class="topBox">\n      <div class="pair"><div><span class="muted">ENTRY GATE'.concat(g.sealed ? " \xB7 SEALED" : "", '</span></div></div>\n      <div class="coords"><span class="muted">Lat</span><input id="g_lat" type="number" step="0.000001" value="').concat(esc(g.lat), '">\n        <span class="muted">Lng</span><input id="g_lng" type="number" step="0.000001" value="').concat(esc(g.lng), '"></div>\n    </div>\n    <div class="msg ').concat(probs.length ? "err" : "ok", '" id="g_msg">').concat(probs.length ? probs.map(esc).join("<br>") : "Ready to export.", '</div>\n    <div class="fcol">\n      <div class="drawers">\n      <div class="tabBar">\n        <button type="button" class="tabBtn').concat(formTab === "completion" ? " on" : "", '" data-tab="completion" onclick="setFormTab(\'completion\')">Activation</button>\n        <button type="button" class="tabBtn').concat(formTab === "availability" ? " on" : "", '" data-tab="availability" onclick="setFormTab(\'availability\')">Availability (optional)</button>\n      </div>\n      <div class="winBox tabPanel" data-tab="completion" style="').concat(formTab === "completion" ? "" : "display:none", '">\n        ').concat(field("Radius (m)", "g_radius", g.radiusM, "number", 'min="1" max="' + GATE_MAX_RADIUS_M + '" step="1"'), '\n        <label style="margin-top:8px"><input id="g_sealed" type="checkbox" ').concat(g.sealed ? "checked" : "", ' style="width:auto"> Sealed (geolocked)</label>\n        <div class="muted">').concat(g.sealed ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery." : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery.", '</div>\n        <label class="secTitle">OPENS</label>\n        ').concat(g.opens.map((id) => '<div class="openRow"><span>'.concat(esc(openLabel(id)), '</span><button type="button" class="g_unopen" data-id="').concat(esc(id), '" title="Remove">X</button></div>')).join("") || '<div class="muted">Nothing yet: add a storyline or quest.</div>', "\n        ").concat(g.opens.length >= GATE_MAX_OPENS ? '<div class="muted">A gate opens at most ' + GATE_MAX_OPENS + " items.</div>" : !freeStories.length && !freeQuests.length ? '<div class="muted">' + (quests.length ? "Every storyline and quest already has a gate." : "This pack has no quests yet.") + "</div>" : '<select id="g_addOpen"><option value="">Add a storyline or quest...</option>' + (freeStories.length ? '<optgroup label="Storylines">'.concat(freeStories.map((id) => '<option value="'.concat(esc(id), '">').concat(esc(storyNames[id] || id), "</option>")).join(""), "</optgroup>") : "") + (freeQuests.length ? '<optgroup label="Quests">'.concat(freeQuests.map((q) => '<option value="'.concat(esc(q.id), '">').concat(esc(q.title || q.id), "</option>")).join(""), "</optgroup>") : "") + "</select>", '\n        <div class="muted">Entering the gate never completes a quest: the quest keeps its own check. A storyline opens at its first checkpoint.</div>\n      </div>\n      <div class="winBox tabPanel" data-tab="availability" style="').concat(formTab === "availability" ? "" : "display:none", '">\n        <div class="muted">When the gate can be entered. Outside these times a player at the gate is told when it opens, and nothing is discovered.</div>\n        ').concat(availabilityHtml(g), '\n      </div>\n      </div>\n      <p class="muted">Double-click the map to place the gate (or type the coordinates).</p>\n      <div class="moveBox">\n      <label for="g_moveTo">Move to pack</label>\n      ').concat(otherPacks.length ? '<select id="g_moveTo">'.concat(otherPacks.map((n) => '<option value="'.concat(esc(n), '">').concat(esc(n || "(untitled)"), "</option>")).join(""), '</select>\n      <button id="g_move" type="button">Move gate</button>\n      <div class="muted">The quests and storylines it opens move with it.</div>') : '<span class="muted">Start another pack (New pack) to move gates.</span>', '\n      </div>\n      <p><button id="g_delete" type="button">Delete gate</button></p>\n    </div>');
+  $("form").innerHTML = '\n    <div class="topBox">\n      <div class="pair"><div><span class="muted">ENTRY GATE'.concat(g.sealed ? " \xB7 SEALED" : "", '</span></div></div>\n      <div class="coords"><span class="muted">Lat</span><input id="g_lat" type="number" step="0.000001" value="').concat(esc(g.lat), '">\n        <span class="muted">Lng</span><input id="g_lng" type="number" step="0.000001" value="').concat(esc(g.lng), '"></div>\n    </div>\n    <div class="msg ').concat(probs.length ? "err" : "ok", '" id="g_msg">').concat(probs.length ? probs.map(esc).join("<br>") : "Ready to export.", '</div>\n    <div class="fcol">\n      <div class="drawers">\n      <div class="tabBar">\n        <button type="button" class="tabBtn').concat(formTab === "completion" ? " on" : "", '" data-tab="completion" onclick="setFormTab(\'completion\')">Activation</button>\n        <button type="button" class="tabBtn').concat(formTab === "availability" ? " on" : "", '" data-tab="availability" onclick="setFormTab(\'availability\')">Availability (optional)</button>\n      </div>\n      <div class="winBox tabPanel" data-tab="completion" style="').concat(formTab === "completion" ? "" : "display:none", '">\n        ').concat(field("Radius (m)", "g_radius", g.radiusM, "number", 'min="1" max="' + GATE_MAX_RADIUS_M + '" step="1"'), '\n        <label style="margin-top:8px"><input id="g_sealed" type="checkbox" ').concat(g.sealed ? "checked" : "", ' style="width:auto"> Sealed (geolocked)</label>\n        <label class="secTitle" for="g_irr">IRRADIATED</label>\n        <select id="g_irr">').concat(irradiatedOptions(g), '</select>\n        <div class="muted">Radiation is strongest at the gate and falls to zero at the zone\'s edge (at least 25 m). Older phones ignore this and keep the gate open.</div>\n        <div class="muted">').concat(g.sealed ? "Nothing shows on other players' phones until they stand here: the gate and what it opens travel encrypted. +" + GATE_DISCOVERY_XP + " XP on discovery." : "Players see a marker with only the gate's name. What it opens stays hidden until they reach it. +" + GATE_DISCOVERY_XP + " XP on discovery.", '</div>\n        <label class="secTitle">OPENS</label>\n        ').concat(g.opens.map((id) => '<div class="openRow"><span>'.concat(esc(openLabel(id)), '</span><button type="button" class="g_unopen" data-id="').concat(esc(id), '" title="Remove">X</button></div>')).join("") || '<div class="muted">Nothing yet: add a storyline or quest.</div>', "\n        ").concat(g.opens.length >= GATE_MAX_OPENS ? '<div class="muted">A gate opens at most ' + GATE_MAX_OPENS + " items.</div>" : !freeStories.length && !freeQuests.length ? '<div class="muted">' + (quests.length ? "Every storyline and quest already has a gate." : "This pack has no quests yet.") + "</div>" : '<select id="g_addOpen"><option value="">Add a storyline or quest...</option>' + (freeStories.length ? '<optgroup label="Storylines">'.concat(freeStories.map((id) => '<option value="'.concat(esc(id), '">').concat(esc(storyNames[id] || id), "</option>")).join(""), "</optgroup>") : "") + (freeQuests.length ? '<optgroup label="Quests">'.concat(freeQuests.map((q) => '<option value="'.concat(esc(q.id), '">').concat(esc(q.title || q.id), "</option>")).join(""), "</optgroup>") : "") + "</select>", '\n        <div class="muted">Entering the gate never completes a quest: the quest keeps its own check. A storyline opens at its first checkpoint.</div>\n      </div>\n      <div class="winBox tabPanel" data-tab="availability" style="').concat(formTab === "availability" ? "" : "display:none", '">\n        <div class="muted">When the gate can be entered. Outside these times a player at the gate is told when it opens, and nothing is discovered.</div>\n        ').concat(availabilityHtml(g), '\n      </div>\n      </div>\n      <p class="muted">Double-click the map to place the gate (or type the coordinates).</p>\n      <div class="moveBox">\n      <label for="g_moveTo">Move to pack</label>\n      ').concat(otherPacks.length ? '<select id="g_moveTo">'.concat(otherPacks.map((n) => '<option value="'.concat(esc(n), '">').concat(esc(n || "(untitled)"), "</option>")).join(""), '</select>\n      <button id="g_move" type="button">Move gate</button>\n      <div class="muted">The quests and storylines it opens move with it.</div>') : '<span class="muted">Start another pack (New pack) to move gates.</span>', '\n      </div>\n      <p><button id="g_delete" type="button">Delete gate</button></p>\n    </div>');
   const changed = () => {
     const p = gateProblems(g), m = $("g_msg");
     m.className = "msg " + (p.length ? "err" : "ok");
@@ -1912,6 +1960,10 @@ function renderGateForm() {
   $("g_sealed").onchange = () => {
     g.sealed = $("g_sealed").checked;
     renderGateForm();
+    changed();
+  };
+  $("g_irr").onchange = () => {
+    g.irradiated = Number($("g_irr").value);
     changed();
   };
   document.querySelectorAll(".g_unopen").forEach((el) => el.onclick = () => {
@@ -2080,7 +2132,7 @@ function renderForm() {
   const probs = problems(q);
   const formTab = localStorage.getItem("pdFormTab") === "availability" ? "availability" : "completion";
   const halfSteps = (sel) => [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map((v) => '<option value="'.concat(v, '" ').concat(Number(sel) === v ? "selected" : "", ">").concat(v, "</option>")).join("");
-  $("form").innerHTML = '\n    <div class="topBox">\n      <div class="pair">\n        <div><select id="f_chain" title="Storyline (optional)">'.concat(storylineOptions(q.chainId), "</select></div>\n        <div>").concat(field("Ch.", "f_step", q.chainIndex, "number", 'min="1"'), '</div>\n      </div>\n      <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="').concat(esc(q.lat), '">\n        <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="').concat(esc(q.lng), '"></div>\n    </div>\n    <div class="msg ').concat(probs.length ? "err" : "ok", '">').concat(msgHtml(q), '</div>\n    <div class="fcol">\n      <div class="descHead"><label for="f_desc">Description</label></div>\n      <textarea id="f_desc" rows="10">').concat(esc(q.description), '</textarea>\n      <div class="authorRow">\n        <div><label for="f_diff">Difficulty</label><select id="f_diff">').concat(halfSteps(q.difficulty), '</select></div>\n        <div><label for="f_terr">Terrain</label><select id="f_terr">').concat(halfSteps(q.terrain), '</select></div>\n        <div class="authorBox"><label for="f_author">Author</label><input id="f_author" type="text" value="').concat(esc(q.author), '"></div>\n      </div>\n      <div class="drawers">\n      <div class="tabBar">\n        <button type="button" class="tabBtn').concat(formTab === "completion" ? " on" : "", '" data-tab="completion" onclick="setFormTab(\'completion\')">Completion</button>\n        <button type="button" class="tabBtn').concat(formTab === "availability" ? " on" : "", '" data-tab="availability" onclick="setFormTab(\'availability\')">Availability (optional)</button>\n      </div>\n      <div class="winBox tabPanel" data-tab="completion" style="').concat(formTab === "completion" ? "" : "display:none", '">\n      <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ').concat(gateOf(q).geo ? "checked" : "", ' style="width:auto"> Geo checkpoint: be at the spot</label>\n      <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ').concat(gateOf(q).code ? "checked" : "", ' style="width:auto"> Secret code: type the code there</label>\n      <div id="f_codeBox" style="').concat(gateOf(q).code ? "" : "display:none", '">\n      <label for="f_code">Secret code</label>\n      <input id="f_code" type="text" value="').concat(esc(q.code), '" placeholder="').concat(q.secretHash ? "hash set (type to change)" : "type the code", '" autocomplete="off">\n      <div class="muted">Hashed in this browser. Only the hash goes into the pack. ').concat(q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : "", '</div>\n      <label for="f_plaqueText" style="margin-top:6px">Plaque text (the code or a word; more lines are possible)</label>\n      <textarea id="f_plaqueText" rows="2" placeholder="letters or numbers, one line or more" autocomplete="off">').concat(esc(plaqueTexts[q.id] !== void 0 ? plaqueTexts[q.id] : q.code), '</textarea>\n      <div class="plaqueRow" style="margin-top:4px"><label>QR <select id="f_plaqueQr"><option value="squares"').concat(plaqueCfg.qr === "squares" ? " selected" : "", '>squares</option><option value="dots"').concat(plaqueCfg.qr === "dots" ? " selected" : "", '>dots (easier to engrave)</option></select></label>\n        <button id="f_plaqueLayer" type="button">Add my layer (SVG, PNG or JPG)</button><button id="f_plaqueLayerOff" type="button" hidden>Remove layer</button>\n        <label id="f_plaqueScaleBox" hidden>Layer size <input id="f_plaqueScale" type="range" min="10" max="400" step="5" value="').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '" style="width:140px;vertical-align:middle"> <span id="f_plaqueScaleVal">').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '%</span></label><input id="f_plaqueFile" type="file" accept=".svg,image/svg+xml,.png,.jpg,.jpeg,image/png,image/jpeg" hidden></div>\n      <div id="f_plaquePreview" style="margin-top:4px"></div>\n      <div class="muted">Drag the QR code in the preview to where it suits your design. It is always on top and on every plaque. Your own SVG layer goes under it.</div>\n      <div class="plaqueRow" style="margin-top:4px"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>\n      </div>\n\n      ').concat(field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"'), "\n      ").concat(questGateHtml(q), '\n      <label class="secTitle" for="f_faction">FACTION</label>\n      <select id="f_faction"').concat(isMineQuest(q) ? "" : " disabled", ">").concat(factionOptions(factionOf(q)), '</select>\n      <div class="muted">').concat(isMineQuest(q) ? "Shared with everyone, but only members of the faction see it. Not secret: it only filters. Needs a phone that supports factions." : "Only the author can change the faction.", "</div>\n      ").concat(questRewardHtml(q), '\n      </div>\n      <div class="winBox tabPanel" data-tab="availability" style="').concat(formTab === "availability" ? "" : "display:none", '">\n').concat(availabilityHtml(q), '\n      </div>\n    </div>\n      <label for="f_research">Quest Research Notes (Markdown)</label>\n      <textarea id="f_research" rows="2" placeholder="Sources, hints and clues. Markdown.">').concat(esc(q.researchNotes || ""), '</textarea>\n      <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>\n\n\n      <div class="moveBox">\n      <label for="f_moveTo">Move to pack</label>\n      ').concat(otherPacks.length ? '<select id="f_moveTo">'.concat(otherPacks.map((n) => '<option value="'.concat(esc(n), '">').concat(esc(n || "(untitled)"), "</option>")).join(""), '</select>\n      <button id="f_move" type="button" ').concat(moveWhy || !otherPacks.length ? "disabled" : "", ">Move quest</button>") : '<span class="muted">Start another pack (New pack) to move quests.</span>', "\n      ").concat(moveWhy ? '<div class="muted">'.concat(esc(moveWhy), "</div>") : "", '\n      </div>\n\n      <p><button id="f_delete" type="button">Delete quest</button></p>\n    </div>\n');
+  $("form").innerHTML = '\n    <div class="topBox">\n      <div class="pair">\n        <div><select id="f_chain" title="Storyline (optional)">'.concat(storylineOptions(q.chainId), "</select></div>\n        <div>").concat(field("Ch.", "f_step", q.chainIndex, "number", 'min="1"'), '</div>\n      </div>\n      <div class="coords"><span class="muted">Lat</span><input id="f_lat" type="number" step="0.000001" value="').concat(esc(q.lat), '">\n        <span class="muted">Lng</span><input id="f_lng" type="number" step="0.000001" value="').concat(esc(q.lng), '"></div>\n    </div>\n    <div class="msg ').concat(probs.length ? "err" : "ok", '">').concat(msgHtml(q), '</div>\n    <div class="fcol">\n      <div class="descHead"><label for="f_desc">Description</label></div>\n      <textarea id="f_desc" rows="10">').concat(esc(q.description), '</textarea>\n      <div class="authorRow">\n        <div><label for="f_diff">Difficulty</label><select id="f_diff">').concat(halfSteps(q.difficulty), '</select></div>\n        <div><label for="f_terr">Terrain</label><select id="f_terr">').concat(halfSteps(q.terrain), '</select></div>\n        <div class="authorBox"><label for="f_author">Author</label><input id="f_author" type="text" value="').concat(esc(q.author), '"></div>\n      </div>\n      <div class="drawers">\n      <div class="tabBar">\n        <button type="button" class="tabBtn').concat(formTab === "completion" ? " on" : "", '" data-tab="completion" onclick="setFormTab(\'completion\')">Completion</button>\n        <button type="button" class="tabBtn').concat(formTab === "availability" ? " on" : "", '" data-tab="availability" onclick="setFormTab(\'availability\')">Availability (optional)</button>\n      </div>\n      <div class="winBox tabPanel" data-tab="completion" style="').concat(formTab === "completion" ? "" : "display:none", '">\n      <label style="margin-top:2px"><input id="f_gate_geo" type="checkbox" ').concat(gateOf(q).geo ? "checked" : "", ' style="width:auto"> Geo checkpoint: be at the spot</label>\n      <label style="margin-top:2px"><input id="f_gate_code" type="checkbox" ').concat(gateOf(q).code ? "checked" : "", ' style="width:auto"> Secret code: type the code there</label>\n      <div id="f_codeBox" style="').concat(gateOf(q).code ? "" : "display:none", '">\n      <label for="f_code">Secret code</label>\n      <input id="f_code" type="text" value="').concat(esc(q.code), '" placeholder="').concat(q.secretHash ? "hash set (type to change)" : "type the code", '" autocomplete="off">\n      <div class="muted">Hashed in this browser. Only the hash goes into the pack. ').concat(q.secretHash ? "Hash: " + esc(q.secretHash.slice(0, 12)) + "..." : "", '</div>\n      <label for="f_plaqueText" style="margin-top:6px">Plaque text (the code or a word; more lines are possible)</label>\n      <textarea id="f_plaqueText" rows="2" placeholder="letters or numbers, one line or more" autocomplete="off">').concat(esc(plaqueTexts[q.id] !== void 0 ? plaqueTexts[q.id] : q.code), '</textarea>\n      <div class="plaqueRow" style="margin-top:4px"><label>QR <select id="f_plaqueQr"><option value="squares"').concat(plaqueCfg.qr === "squares" ? " selected" : "", '>squares</option><option value="dots"').concat(plaqueCfg.qr === "dots" ? " selected" : "", '>dots (easier to engrave)</option></select></label>\n        <button id="f_plaqueLayer" type="button">Add my layer (SVG, PNG or JPG)</button><button id="f_plaqueLayerOff" type="button" hidden>Remove layer</button>\n        <label id="f_plaqueScaleBox" hidden>Layer size <input id="f_plaqueScale" type="range" min="10" max="400" step="5" value="').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '" style="width:140px;vertical-align:middle"> <span id="f_plaqueScaleVal">').concat(Math.round((Number(plaqueCfg.ls) || 1) * 100), '%</span></label><input id="f_plaqueFile" type="file" accept=".svg,image/svg+xml,.png,.jpg,.jpeg,image/png,image/jpeg" hidden></div>\n      <div id="f_plaquePreview" style="margin-top:4px"></div>\n      <div class="muted">Drag the QR code in the preview to where it suits your design. It is always on top and on every plaque. Your own SVG layer goes under it.</div>\n      <div class="plaqueRow" style="margin-top:4px"><button id="f_plaque" type="button">Make plaque (SVG)</button> <span class="muted" id="f_plaqueWhy"></span></div>\n      </div>\n\n      ').concat(field("Position accuracy (m, optional)", "f_acc", q.fixAccuracy, "number", 'min="0" step="0.1"'), "\n      ").concat(questGateHtml(q), '\n      <label class="secTitle" for="f_faction">FACTION</label>\n      <select id="f_faction"').concat(isMineQuest(q) ? "" : " disabled", ">").concat(factionOptions(factionOf(q)), '</select>\n      <div class="muted">').concat(isMineQuest(q) ? "Shared with everyone, but only members of the faction see it. Not secret: it only filters. Needs a phone that supports factions." : "Only the author can change the faction.", '</div>\n      <label class="secTitle" for="f_irr">IRRADIATED</label>\n      <select id="f_irr"').concat(isMineQuest(q) ? "" : " disabled", ">").concat(irradiatedOptions(q), '</select>\n      <div class="muted">Radiation is strongest at the spot and falls to zero at 25 m. Tier 5 blocks gate entry while the player\'s rads are high. Older phones ignore this and show the quest as normal.</div>\n      ').concat(questRewardHtml(q), '\n      </div>\n      <div class="winBox tabPanel" data-tab="availability" style="').concat(formTab === "availability" ? "" : "display:none", '">\n').concat(availabilityHtml(q), '\n      </div>\n    </div>\n      <label for="f_research">Quest Research Notes (Markdown)</label>\n      <textarea id="f_research" rows="2" placeholder="Sources, hints and clues. Markdown.">').concat(esc(q.researchNotes || ""), '</textarea>\n      <p class="muted">Double-click the map to place the spot (or type the coordinates).</p>\n\n\n      <div class="moveBox">\n      <label for="f_moveTo">Move to pack</label>\n      ').concat(otherPacks.length ? '<select id="f_moveTo">'.concat(otherPacks.map((n) => '<option value="'.concat(esc(n), '">').concat(esc(n || "(untitled)"), "</option>")).join(""), '</select>\n      <button id="f_move" type="button" ').concat(moveWhy || !otherPacks.length ? "disabled" : "", ">Move quest</button>") : '<span class="muted">Start another pack (New pack) to move quests.</span>', "\n      ").concat(moveWhy ? '<div class="muted">'.concat(esc(moveWhy), "</div>") : "", '\n      </div>\n\n      <p><button id="f_delete" type="button">Delete quest</button></p>\n    </div>\n');
   bindForm();
 }
 function bindForm() {
@@ -2127,6 +2179,14 @@ function bindForm() {
     setQuestFaction(cur, id);
     el.innerHTML = factionOptions(id);
     el.value = id;
+    renderList();
+    refreshProblems();
+    renderPackState();
+  };
+  if ($("f_irr")) $("f_irr").onchange = () => {
+    const cur = quests[selected];
+    setQuestIrradiated(cur, Number($("f_irr").value));
+    renderMarkers();
     renderList();
     refreshProblems();
     renderPackState();
@@ -2712,6 +2772,7 @@ const ENTRY_KEYS = /* @__PURE__ */ new Set([
   "gate",
   "bonusXp",
   "perk",
+  "irradiated",
   "code",
   "pack"
 ]);
@@ -2727,7 +2788,11 @@ function packFromPackObject(pack, label) {
   if (pack.pack !== PACK_VERSION || !Array.isArray(pack.quests)) throw new Error("not a version " + PACK_VERSION + " quest pack");
   const name = pack.name || label;
   const names = {};
-  const gatesIn = (Array.isArray(pack.gates) ? pack.gates : []).map(gateFromRecord).filter(Boolean);
+  const readableOwn = (r) => {
+    const g = r && r.sealed && !r.plain ? gates.find((x) => x.id === r.id && gateReadable(x)) : null;
+    return g ? { ...g } : null;
+  };
+  const gatesIn = (Array.isArray(pack.gates) ? pack.gates : []).map((r) => readableOwn(r) || gateFromRecord(r)).filter(Boolean);
   const plainCopies = (Array.isArray(pack.gates) ? pack.gates : []).filter((r) => r && r.sealed && r.plain);
   const entries = [...pack.quests, ...plainCopies.flatMap((r) => Array.isArray(r.plain.quests) ? r.plain.quests : [])];
   [...pack.storylines || [], ...plainCopies.flatMap((r) => r.plain.storylines || [])].forEach((st) => {
@@ -2761,6 +2826,8 @@ function packFromPackObject(pack, label) {
       } : null,
       fixAccuracy: (_g = p.fixAccuracy) != null ? _g : "",
       bonusXp: Number(p.bonusXp) || 0,
+      irradiated: p.irradiated === void 0 ? 0 : p.irradiated,
+      // kept as read: an invalid tier is reported, not exported
       ...extraKeysOf(p) ? { ext: extraKeysOf(p) } : {},
       perk: p.perk && typeof p.perk === "object" ? { id: p.perk.id || newPerkId(), name: p.perk.name || "", skills: Array.isArray(p.perk.skills) ? [...p.perk.skills] : [] } : null
     };
@@ -3293,6 +3360,7 @@ function renderRoute() {
   routeTimer = setTimeout(renderRouteNow, 600);
 }
 var measureTimer = null, measuring = false, measureText = "", journeyBaseline = {};
+let signInProgress = false;
 function storySig(id) {
   return storylineQuests(id).map((q) => q.id + "@" + (spotted(q) ? q.lat.toFixed(6) + "," + q.lng.toFixed(6) : "-")).join(";");
 }
@@ -3312,6 +3380,7 @@ function scheduleMeasure() {
   measureTimer = setTimeout(measureAllJourneys, 1500);
 }
 async function measureAllJourneys() {
+  if (signInProgress || packMeta.sig) return;
   if (measuring) {
     scheduleMeasure();
     return;
@@ -3320,6 +3389,7 @@ async function measureAllJourneys() {
   const gateLegs = quests.filter((q) => gateBefore(q) && spotted(q) && !journeyFor(q));
   if (!todo.length && !gateLegs.length) return;
   measuring = true;
+  updateLoading();
   let done = 0;
   try {
     for (const id of todo) {
@@ -3346,6 +3416,7 @@ async function measureAllJourneys() {
     setMeasureText("Journeys not measured: " + err.message);
   } finally {
     measuring = false;
+    updateLoading();
   }
   renderRoute();
 }
@@ -3433,7 +3504,24 @@ const pinBox = () => $(PHONE_APP ? "appPin" : "phonePin");
 function phoneBase() {
   return PHONE_APP ? localStorage.getItem("pdPhoneBase") || "" : "";
 }
+let pendingCalls = 0;
+function updateLoading() {
+  const el = $("loadingNote");
+  if (el) el.classList.toggle("on", pendingCalls > 0 || measuring);
+}
 async function phoneFetch(path, opts = {}) {
+  pendingCalls++;
+  updateLoading();
+  try {
+    return await phoneFetchCall(path, opts);
+  } finally {
+    pendingCalls--;
+    updateLoading();
+  }
+}
+async function phoneFetchCall(path, opts = {}) {
+  const allow = opts.allow || [];
+  delete opts.allow;
   opts.headers = Object.assign({ "X-Pin": sessionStorage.getItem("pdPin") || "" }, opts.headers || {});
   const unreachable = () => {
     const err = new Error("phone not reachable");
@@ -3467,7 +3555,7 @@ async function phoneFetch(path, opts = {}) {
     e.locked = true;
     throw e;
   }
-  if (!r.ok) throw new Error("phone refused the request (" + r.status + ")");
+  if (!r.ok && !allow.includes(r.status)) throw new Error("phone refused the request (" + r.status + ")");
   return r;
 }
 function setChip(state) {
@@ -3485,7 +3573,7 @@ function setChip(state) {
   $("phoneStatus").textContent = (_a = statusText[state]) != null ? _a : state;
   $("phoneStatus").className = state === "CONNECTED" ? "good" : state === "" ? "" : "bad";
   const online = state === "CONNECTED";
-  ["syncBtn", "phoneGet"].forEach((id) => {
+  ["syncBtn", "phoneGet", "idBackup", "idRestore"].forEach((id) => {
     $(id).disabled = !online;
   });
   $("phoneNews").hidden = !online || !phoneNews.length;
@@ -3803,10 +3891,21 @@ function collectionName() {
 }
 let pendingDeletes = { quests: [], storylines: [] };
 let syncedSnapshot = null;
+function signLog(event, data = {}) {
+  const line = (/* @__PURE__ */ new Date()).toISOString() + " " + event + " " + JSON.stringify(data);
+  try {
+    if (window.pdApp && window.pdApp.log) window.pdApp.log(line);
+  } catch (err) {
+  }
+  console.log(line);
+}
+const logHash = (text) => text === null || text === void 0 ? "none" : sha256Hex(String(text)).slice(0, 16);
+const logSigHead = (s) => s ? String(s).slice(0, 12) : "none";
+const logQuestSigs = (p) => p && Array.isArray(p.quests) ? p.quests.filter((q) => q.questSig).length : 0;
 function packSnapshot() {
   try {
     const { sig, published, author, ...rest } = buildPack(false, true);
-    return JSON.stringify(sortKeys(rest));
+    return JSON.stringify(sortKeys(rest), (k, v) => k === "questSig" ? void 0 : v);
   } catch (e) {
     return null;
   }
@@ -3899,6 +3998,7 @@ function saveLocally(what) {
   setStatus(what + " saved in the editor. Nothing reaches the phone until you press SYNC.");
 }
 let pendingPackRenames = [], pendingPackRemovals = [];
+const cleanRemovals = (list) => Array.isArray(list) ? list.filter((n) => typeof n === "string" && n.trim() !== "") : [];
 function packNamesAll() {
   return [.../* @__PURE__ */ new Set([packName, ...Object.keys(projectPacks)])];
 }
@@ -3988,6 +4088,7 @@ function restoreProjectState(s) {
     packMeta,
     phoneSeen
   } = s);
+  pendingPackRemovals = cleanRemovals(pendingPackRemovals);
   selectedGate = null;
 }
 async function loadCollection(name, ask = true) {
@@ -4133,6 +4234,76 @@ function renderPhoneNews() {
     el.appendChild(row);
   });
 }
+const ID_BACKUP_PREFIX = "PIPIDBACKUP1:";
+const ID_POLL_MS = 2500, ID_POLL_LIMIT_MS = 6 * 60 * 1e3;
+let idRestoring = false;
+$("idBackup").onclick = async () => {
+  let r;
+  try {
+    r = await phoneFetch("/api/identity-backup", { allow: [404] });
+  } catch (err) {
+    setStatus(err.message);
+    return;
+  }
+  if (r.status === 404) {
+    setStatus("No backup is ready. On the phone, tap BACK UP MY ID and type a passphrase there, then press Back up phone ID again (within 5 minutes).");
+    return;
+  }
+  const text = await r.text();
+  saveFile("identity-backup-" + (phonePid || "PID-UNKNOWN") + ".piqid", text, "text/plain");
+  setStatus("Phone ID backup saved. Keep the file safe: restoring it needs the passphrase you typed on the phone.");
+};
+$("idRestore").onclick = () => {
+  if (!idRestoring) $("idFile").click();
+};
+$("idFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const text = await file.text();
+  if (!text.startsWith(ID_BACKUP_PREFIX)) {
+    setStatus("That is not a phone ID backup: it should start with " + ID_BACKUP_PREFIX + ".");
+    return;
+  }
+  let r;
+  try {
+    r = await phoneFetch("/api/identity-restore", { method: "POST", headers: { "Content-Type": "text/plain" }, body: text, allow: [400, 409] });
+  } catch (err) {
+    setStatus(err.message);
+    return;
+  }
+  if (r.status === 400) {
+    setStatus("The phone says this file is not a backup.");
+    return;
+  }
+  if (r.status === 409) {
+    setStatus("The phone already has an ID. Delete it on the phone first, then restore again.");
+    return;
+  }
+  setStatus("Restore started. Type the passphrase on the phone.");
+  pollIdRestore();
+};
+async function pollIdRestore() {
+  idRestoring = true;
+  const until = Date.now() + ID_POLL_LIMIT_MS;
+  try {
+    while (Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, ID_POLL_MS));
+      let status;
+      try {
+        status = String((await (await phoneFetch("/api/identity-restore")).json()).status || "");
+      } catch (err) {
+        setStatus("Restore: " + err.message);
+        return;
+      }
+      setStatus("Restore: " + status);
+      if (/^(restored|cancelled|refused|expired)\b/.test(status)) return;
+    }
+    setStatus("Restore: no answer from the phone after 6 minutes. Check the phone's screen.");
+  } finally {
+    idRestoring = false;
+  }
+}
 $("phoneGet").onclick = () => {
   if (phoneState !== "CONNECTED") {
     setStatus("Connect the phone first, then Get from phone.");
@@ -4189,7 +4360,7 @@ $("phoneRename").onclick = async () => {
 };
 $("phoneRemove").onclick = () => {
   if (!confirm('Delete the pack "' + (packName || "(untitled)") + '" from the project? SYNC removes it from the phone too.')) return;
-  pendingPackRemovals.push(packName);
+  if (packName.trim()) pendingPackRemovals.push(packName);
   const next = Object.keys(projectPacks)[0];
   activatePack(next !== void 0 ? next : "");
   refreshAll();
@@ -4287,11 +4458,50 @@ function checkSignature() {
     return;
   }
   if (packSnapshot() === packMeta.signedContent) return;
+  signLog("unlock", { sig: logSigHead(packMeta.sig), signed: logHash(packMeta.signedContent), now: logHash(packSnapshot()) });
   packMeta = { ...packMeta, sig: "", published: false, signedContent: null, verify: "UNSIGNED", qs: null };
   stripQuestSigs();
   setStatus("Edited after signing: the signature is cleared. Sign the pack again when it is ready.");
 }
+async function wirePack(published) {
+  await ensureSeals();
+  const p = buildPack(true);
+  delete p.notes;
+  p.quests.forEach((e) => {
+    delete e.researchNotes;
+  });
+  p.name = collectionName();
+  if (published) p.published = true;
+  else delete p.published;
+  attachPlainCopies(p);
+  return p;
+}
+function attachPlainCopies(pack) {
+  (pack.gates || []).forEach((r) => {
+    const g = gates.find((x) => x.id === r.id);
+    if (r.sealed && g && gateReadable(g)) r.plain = gateContent(g);
+  });
+}
+async function signSealedGates(pack) {
+  for (const r of pack.gates || []) {
+    if (!r.sealed) continue;
+    const body = JSON.stringify(sortKeys({ id: r.id, sealed: r.sealed }));
+    const res = await (await phoneFetch("/api/sign-gate", { method: "POST", headers: { "Content-Type": "text/plain" }, body })).json();
+    if (!res.sig) throw new Error("the phone returned no signature for the gate " + r.id);
+    r.gateSig = res.sig;
+    const g = gates.find((x) => x.id === r.id);
+    if (g && g.seal) g.gateSig = { sig: res.sig, print: g.seal.print };
+  }
+}
 async function signPack(published = false) {
+  try {
+    await signPackNow(published);
+  } finally {
+    signInProgress = false;
+    if (!packMeta.sig) scheduleMeasure();
+  }
+}
+async function signPackNow(published = false) {
   if (packMeta.testing) {
     setStatus("A testing pack cannot be signed. Uncheck Testing first.");
     return;
@@ -4300,47 +4510,64 @@ async function signPack(published = false) {
     setStatus("Connect to the phone first: its PID is the author identity.");
     return;
   }
+  signLog("sign:start", { published, quests: quests.length, locked: !!packMeta.sig });
   if (!actAs) quests.forEach((q) => {
     if (isMineQuest(q) && q.authorId !== phonePid) q.authorId = phonePid;
   });
   stripQuestSigs();
-  let pack;
   try {
     await ensureSeals();
-    pack = buildPack(true);
+    buildPack(true);
   } catch (err) {
     setStatus("Cannot sign yet: " + err.message);
     return;
   }
-  if (published) pack.published = true;
-  else delete pack.published;
+  clearTimeout(measureTimer);
+  await measureAllJourneys();
+  while (measuring) await new Promise((r) => setTimeout(r, 200));
+  const startSnap = packSnapshot();
+  signInProgress = true;
   let key = "", fp = "", sig = "", note = "";
-  pack.author = { name: phoneCallsign, pid: phonePid };
+  let pack = null;
   try {
     const k = await (await phoneFetch("/api/signing-key")).json();
     key = k.key;
     fp = k.fp;
-    pack.author.key = key;
-    pack.author.fp = fp;
     if (published) {
+      const label = packName || "Quest pack";
+      let current = null;
       try {
-        for (const e of pack.quests) {
-          const r = await (await phoneFetch("/api/sign-quest", { method: "POST", headers: { "Content-Type": "text/plain" }, body: questBytes(questWire(e, pack.name, key, fp)) })).json();
-          e.questSig = r.sig;
-          const q = quests.find((x) => x.id === e.id);
-          if (q) q.ext = { ...q.ext || {}, questSig: r.sig };
+        for (const q of quests) {
+          current = q;
+          const e = toEntry(q);
+          delete e.researchNotes;
+          const r = await (await phoneFetch("/api/sign-quest", { method: "POST", headers: { "Content-Type": "text/plain" }, body: questBytes(questWire(e, label, key, fp)) })).json();
+          if (!r.sig) throw new Error("the phone returned no signature");
+          q.ext = { ...q.ext || {}, questSig: r.sig };
         }
       } catch (err) {
         if (!/\(404\)/.test(err.message)) {
           stripQuestSigs();
-          setStatus("Signing the quests failed: " + err.message + " (nothing was signed).");
+          const failed = current ? current.title || current.id : "";
+          signLog("sign:quest-fail", { quest: failed, err: err.message });
+          setStatus("Publish stopped" + (failed ? ' at the quest "' + failed + '"' : "") + ": " + err.message + ". Nothing was signed or published; the pack stays as it was.");
           return;
         }
-        pack.quests.forEach((e) => delete e.questSig);
         stripQuestSigs();
         note += " The phone is too old to sign quests: they stay on this phone and cannot travel (update the phone app).";
       }
     }
+    pack = await wirePack(published);
+    if (published) {
+      try {
+        await signSealedGates(pack);
+      } catch (err) {
+        stripQuestSigs();
+        setStatus("Publish stopped at a gate: " + err.message + ". Nothing was signed or published; the pack stays as it was.");
+        return;
+      }
+    }
+    pack.author = { name: phoneCallsign, pid: phonePid, key, fp };
     sig = (await (await phoneFetch("/api/sign", { method: "POST", headers: { "Content-Type": "text/plain" }, body: signedBytes(pack) })).json()).sig;
   } catch (err) {
     if (err.network || err.needPin || err.locked || !/\(404\)/.test(err.message)) {
@@ -4349,11 +4576,27 @@ async function signPack(published = false) {
     }
     key = "";
     fp = "";
+    try {
+      pack = await wirePack(published);
+    } catch (e2) {
+      setStatus("Signing failed: " + e2.message);
+      return;
+    }
     pack.author = { name: phoneCallsign, pid: phonePid };
     sig = "dev:" + sha256Hex(signedBytes(pack));
     note = " DEV signature: the phone cannot sign yet, so this pack cannot be published.";
   }
-  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, key, fp, published: !!published && !!key, testing: false, signedContent: packSnapshot(), verify: key ? "VERIFIED" : "DEV", qs: null };
+  signLog("sign:signed", { sig: logSigHead(sig), signedBytes: signedBytes(pack).length, bytesSha: logHash(signedBytes(pack)), questSigs: logQuestSigs(pack), dev: !key, published });
+  if (packSnapshot() !== startSnap) {
+    signLog("sign:abort-edit", { start: logHash(startSnap), now: logHash(packSnapshot()) });
+    packMeta = { ...packMeta, sig: "", published: false, signedContent: null, verify: "UNSIGNED", qs: null };
+    stripQuestSigs();
+    refreshAll();
+    setStatus("Edited while signing: nothing was signed. Sign the pack again when it is ready.");
+    return;
+  }
+  packMeta = { sig, authorId: phonePid, authorName: phoneCallsign, key, fp, published: !!published && !!key, testing: false, signedContent: startSnap, verify: key ? "VERIFIED" : "DEV", qs: null };
+  signLog("sign:done", { locked: !!packMeta.sig, published: packMeta.published, sig: logSigHead(sig) });
   if (key && published) {
     packMeta.qs = await verifyQuestSigs(pack);
     if (packMeta.qs.bad) note += " WARNING: " + packMeta.qs.bad + " quest signature(s) do not verify.";
@@ -4547,6 +4790,7 @@ async function syncToPhone() {
     });
     for (const id of pendingDeletes.storylines) await tolerant(phoneFetch("/api/delete-storyline?id=" + encodeURIComponent(id), { method: "POST" }), "storyline " + (storyNames[id] || id));
     for (const id of pendingDeletes.quests) await tolerant(phoneFetch("/api/delete-quest?id=" + encodeURIComponent(id), { method: "POST" }), "quest " + id);
+    pendingPackRemovals = cleanRemovals(pendingPackRemovals);
     const keepRemovals = [];
     for (const name of pendingPackRemovals) {
       const before = refused.length + failed.length;
@@ -4566,17 +4810,9 @@ async function syncToPhone() {
       if (quests.some(factionOf) && !phoneFeatures.includes("factions")) {
         throw new Error('the pack "' + (name || "(untitled)") + "\" has faction quests, and this phone's PipDroid does not know factions yet: update the phone app first");
       }
-      await ensureSeals();
-      const pack = buildPack();
-      (pack.gates || []).forEach((r) => {
-        const g = gates.find((x) => x.id === r.id);
-        if (r.sealed && g && gateReadable(g)) r.plain = gateContent(g);
-      });
-      delete pack.notes;
-      pack.quests.forEach((q) => {
-        delete q.researchNotes;
-      });
-      pack.name = collectionName();
+      const pack = await wirePack(!!packMeta.published);
+      const body = JSON.stringify(pack);
+      signLog("sync:body", { name, bytes: body.length, bodySha: logHash(body), sig: logSigHead(pack.sig), published: pack.published === true, questSigs: logQuestSigs(pack), locked: !!packMeta.sig });
       const res = await phoneUpsert(pack);
       added += res.added;
       updated += res.updated;
