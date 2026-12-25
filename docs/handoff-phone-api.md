@@ -1,7 +1,7 @@
 # Handoff: phone API gaps found from the editor (2026-12-24)
 
 For the PipDroid (Android) and PIPQuestApp (iOS) sessions. Found by the editor session; the editor repo has no phone code,
-so nothing here is fixed yet. Paths: iOS `~/Development/PIPQuestApp-opencode`, Android `~/Development/pipdroid-dev`.
+so nothing here is fixed yet. Paths: iOS `~/Development/PIPQuestApp-opencode`, Android `~/Development/pipdroid-dev-opencode` (branch `dev-opencode`; `pipdroid-dev` is a stale duplicate).
 
 ## 1. iOS: signed and published packs show as unsigned, unpublished (iOS only)
 
@@ -14,7 +14,7 @@ to `/api/import?update=1`. The phone records the state (`QuestStore.recordPack` 
    Result today: the editor re-reads the pack from the phone and shows UNSIGNED / Not published.
 2. **No `/api/sign-quest`.** The route list in `Sources/Sync/EditorServer.swift` stops at `/api/sign`. The editor gets a 404,
    strips the per-quest signatures and says "phone too old to sign quests". Quests without their own signature cannot travel
-   (`docs/device-quests.md`). Implement it like pipdroid-dev; test vector: `docs/test-vectors/pack-quest-sig.json`
+   (`docs/device-quests.md`). Implement it like pipdroid-dev-opencode (`dev-opencode`); test vector: `docs/test-vectors/pack-quest-sig.json`
    in the editor repo, spec `docs/pack-factions-and-signing.md`.
 3. **Check the gossip receive path** (`Sources/Peers/PeerService.swift:251`) applies the per-quest signature rule, and that
    `mayTravel` (`QuestStore.swift:322`) still holds once 1 and 2 are done.
