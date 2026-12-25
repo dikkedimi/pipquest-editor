@@ -907,7 +907,9 @@ function gateRecord(g, snapshot = false) {
   if (snapshot) return { id: g.id, sealedContent: JSON.parse(gatePrint(g)) };
   if (!g.seal || g.seal.print !== gatePrint(g)) throw new Error("gate \"" + (g.name || g.id) + "\" is not sealed yet: try again");
   const { print, ...sealed } = g.seal;
-  return { id: g.id, sealed };
+  const rec = { id: g.id, sealed };
+  if (g.gateSig && g.gateSig.print === print) rec.gateSig = g.gateSig.sig;   // signed for this exact sealed content (GateSig)
+  return rec;
 }
 // A gate from a pack's record; for sealed ones with an author copy ("plain") the quests come along (pack quests).
 function gateFromRecord(r) {
@@ -5039,6 +5041,17 @@ function attachPlainCopies(pack) {
   });
 }
 // Signing blocks background journey measuring. If the pack ends up unsigned (a failed sign or an edit), measuring resumes.
+// Each readable sealed gate gets the author's gate signature (GateSig): the phone signs {id, sealed} in canonical form.
+async function signSealedGates() {
+  for (const g of gates) {
+    if (!gateReadable(g) || !g.sealed) continue;
+    const { print, ...sealed } = g.seal;
+    const body = JSON.stringify(sortKeys({ id: g.id, sealed }));
+    const r = await (await phoneFetch("/api/sign-gate", { method: "POST", headers: { "Content-Type": "text/plain" }, body })).json();
+    if (!r.sig) throw new Error("the phone returned no signature for the gate \"" + (g.name || g.id) + "\"");
+    g.gateSig = { sig: r.sig, print };
+  }
+}
 async function signPack(published = false) {
   try { await signPackNow(published); } finally { signInProgress = false; if (!packMeta.sig) scheduleMeasure(); }
 }
@@ -5084,6 +5097,10 @@ async function signPackNow(published = false) {
         }
         stripQuestSigs();
         note += " The phone is too old to sign quests: they stay on this phone and cannot travel (update the phone app).";
+      }
+      try { await signSealedGates(); } catch (err) {
+        setStatus("Publish stopped at a gate: " + err.message + ". Nothing was signed or published; the pack stays as it was.");
+        return;
       }
     }
     pack = await wirePack(published);
