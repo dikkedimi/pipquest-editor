@@ -5043,15 +5043,17 @@ function attachPlainCopies(pack) {
   });
 }
 // Signing blocks background journey measuring. If the pack ends up unsigned (a failed sign or an edit), measuring resumes.
-// Each readable sealed gate gets the author's gate signature (GateSig): the phone signs {id, sealed} in canonical form.
-async function signSealedGates() {
-  for (const g of gates) {
-    if (!gateReadable(g) || !g.sealed) continue;
-    const { print, ...sealed } = g.seal;
-    const body = JSON.stringify(sortKeys({ id: g.id, sealed }));
-    const r = await (await phoneFetch("/api/sign-gate", { method: "POST", headers: { "Content-Type": "text/plain" }, body })).json();
-    if (!r.sig) throw new Error("the phone returned no signature for the gate \"" + (g.name || g.id) + "\"");
-    g.gateSig = { sig: r.sig, print };
+// Each sealed gate in the final pack gets the author's gate signature (GateSig): the phone signs {id, sealed} in canonical
+// form. Runs on the pack as it is sent, so the signed box is the box that travels.
+async function signSealedGates(pack) {
+  for (const r of pack.gates || []) {
+    if (!r.sealed) continue;
+    const body = JSON.stringify(sortKeys({ id: r.id, sealed: r.sealed }));
+    const res = await (await phoneFetch("/api/sign-gate", { method: "POST", headers: { "Content-Type": "text/plain" }, body })).json();
+    if (!res.sig) throw new Error("the phone returned no signature for the gate " + r.id);
+    r.gateSig = res.sig;
+    const g = gates.find((x) => x.id === r.id);
+    if (g && g.seal) g.gateSig = { sig: res.sig, print: g.seal.print };
   }
 }
 async function signPack(published = false) {
@@ -5100,12 +5102,15 @@ async function signPackNow(published = false) {
         stripQuestSigs();
         note += " The phone is too old to sign quests: they stay on this phone and cannot travel (update the phone app).";
       }
-      try { await signSealedGates(); } catch (err) {
+    }
+    pack = await wirePack(published);
+    if (published) {
+      try { await signSealedGates(pack); } catch (err) {
+        stripQuestSigs();
         setStatus("Publish stopped at a gate: " + err.message + ". Nothing was signed or published; the pack stays as it was.");
         return;
       }
     }
-    pack = await wirePack(published);
     pack.author = { name: phoneCallsign, pid: phonePid, key, fp };
     sig = (await (await phoneFetch("/api/sign", { method: "POST", headers: { "Content-Type": "text/plain" }, body: signedBytes(pack) })).json()).sig;
   } catch (err) {
