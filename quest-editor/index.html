@@ -909,6 +909,8 @@ function gateRecord(g, snapshot = false) {
   const { print, ...sealed } = g.seal;
   const rec = { id: g.id, sealed };
   if (g.gateSig && g.gateSig.print === print) rec.gateSig = g.gateSig.sig;   // signed for this exact sealed content (GateSig)
+  // the spot beside the box, outside the signature: the developer view on phones shows it
+  if (g.lat != null && g.lng != null) rec.spot = { lat: g.lat, lng: g.lng };
   return rec;
 }
 // A gate from a pack's record; for sealed ones with an author copy ("plain") the quests come along (pack quests).
