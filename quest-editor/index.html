@@ -3585,7 +3585,9 @@ function packFromPackObject(pack, label) {
   if (pack.pack !== PACK_VERSION || !Array.isArray(pack.quests)) throw new Error("not a version " + PACK_VERSION + " quest pack");
   const name = pack.name || label;
   const names = {};
-  const gatesIn = (Array.isArray(pack.gates) ? pack.gates : []).map(gateFromRecord).filter(Boolean);
+  // a sealed record without its author copy (the phone never sends one back) keeps the readable gate this project already has
+  const readableOwn = (r) => { const g = r && r.sealed && !r.plain ? gates.find((x) => x.id === r.id && gateReadable(x)) : null; return g ? { ...g } : null; };
+  const gatesIn = (Array.isArray(pack.gates) ? pack.gates : []).map((r) => readableOwn(r) || gateFromRecord(r)).filter(Boolean);
   // a sealed gate's author copy carries the quests and storylines it opens: they belong to the pack like the rest
   const plainCopies = (Array.isArray(pack.gates) ? pack.gates : []).filter((r) => r && r.sealed && r.plain);
   const entries = [...pack.quests, ...plainCopies.flatMap((r) => Array.isArray(r.plain.quests) ? r.plain.quests : [])];
