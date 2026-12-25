@@ -5270,6 +5270,7 @@ async function syncToPhone() {
     for (const id of pendingDeletes.quests) await tolerant(phoneFetch("/api/delete-quest?id=" + encodeURIComponent(id), { method: "POST" }), "quest " + id);
     // No rename call: a pack sent under its new name moves its quests to it (the old name empties on the phone).
     // A removal the phone refused or failed stays queued, so the next SYNC tries it again (and says so).
+    pendingPackRemovals = cleanRemovals(pendingPackRemovals);   // an empty name is never sent (the phone refuses it with 400)
     const keepRemovals = [];
     for (const name of pendingPackRemovals) {
       const before = refused.length + failed.length;
